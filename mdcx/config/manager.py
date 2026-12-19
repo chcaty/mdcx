@@ -14,15 +14,15 @@ class ConfigManager:
     def __init__(
         self,
         *,
-        mark_file: Path = MARK_FILE,
-        default_path: Path = MAIN_PATH / "config.json",
+        mark_file: Path | None = None,
+        default_path: Path | None = None,
         compute: Callable[[Config], Computed] = Computed,
     ):
-        self._mark_file = mark_file
+        self._mark_file = mark_file if mark_file is not None else MARK_FILE
         self._compute = compute
         self.last_migrations: list[str] = []
         if not self._mark_file.is_file():  # 标记文件不存在
-            self.path = default_path  # 默认配置文件路径
+            self.path = default_path if default_path is not None else MAIN_PATH / "config.json"
         else:
             self._path = Path(self.read_mark_file())
             self.data_folder, self.file = self._path.parent, self._path.name

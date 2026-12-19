@@ -16,7 +16,9 @@ def test_config_migrations_do_not_block_switching(tmp_path: Path, monkeypatch):
     config_path.write_text(json.dumps(data), encoding="utf-8")
 
     config_manager = ConfigManager()
+    assert config_manager.path == tmp_path / "config.json"
     config_manager.path = config_path
+    assert (tmp_path / "MDCx.config").read_text("utf-8") == str(config_path)
     errors = config_manager.load()
 
     assert errors == []
