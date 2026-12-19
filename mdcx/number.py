@@ -6,14 +6,30 @@ import unicodedata
 from .manual import ManualConfig
 
 
+def split_number(number: str) -> tuple[str, str] | None:
+    """拆分厂牌前缀和流水号。日期、纯数字组合及 FC2 等特殊格式保留原有规则。"""
+    match = re.fullmatch(r"(T[23]8|\d*[A-Z]{2,})[-_.\s]*(\d+)", number.strip().upper())
+    if match:
+        return match[1], match[2]
+    return None
+
+
 def normalize_number(number: str) -> str:
+    if parts := split_number(number):
+        prefix, digits = parts
+        return prefix + (digits.lstrip("0") or "0")
     return re.sub(r"[^A-Z0-9]", "", number.upper())
+
+
+def numbers_match(expected: str, candidate: str) -> bool:
+    key = normalize_number(expected)
+    return bool(key) and key == normalize_number(candidate)
 
 
 def resolve_scraped_number(expected: str, scraped: str) -> str:
     if not scraped:
         raise ValueError("Detail page did not provide a number")
-    if expected and normalize_number(expected) != normalize_number(scraped):
+    if expected and not numbers_match(expected, scraped):
         raise ValueError(f"Number mismatch: requested {expected}, page returned {scraped}")
     return scraped
 
@@ -87,8 +103,8 @@ def get_number_letters(number: str) -> str:
         return "KIN8"
     if number_upper.startswith("S2M"):
         return "S2M"
-    if number_upper.startswith("T28"):
-        return "T28"
+    if number_upper.startswith(("T28", "T38")):
+        return number_upper[:3]
     if number_upper.startswith("TH101"):
         return "TH101"
     if number_upper.startswith("XXX-AV"):
@@ -208,13 +224,18 @@ def get_file_number(filepath: str, escape_string_list: list[str]) -> str:
     ):
         file_number = r.group()
 
-    elif r := re.search(r"T28-?\d{3,}", filename):  # 提取T28-223
-        file_number = r.group().replace("T2800", "T28-")
+    elif r := re.search(r"(?<![A-Z0-9])(T[23]8)[-_.]?(\d{3,})([A-C]?)(?![A-Z0-9])", filename):
+        # T38-069、t3800069，先于纯数字组合识别，保留分版后缀。
+        digits = r[2]
+        if len(digits) == 5 and digits.startswith("00"):
+            digits = digits[2:]
+        file_number = f"{r[1]}-{digits}{r[3]}"
 
     elif r := re.search(r"TH101-\d{3,}-\d{5,}", filename):  # 提取th101-140-112594
         file_number = r.group().lower()
 
-    elif r := re.search(r"([A-Z]{2,})00(\d{3})", filename):  # 提取ssni00644为ssni-644
+    elif r := re.search(r"(?<![A-Z0-9])([A-Z]{2,})[-_.]?00(\d{3})(?![A-Z0-9])", filename):
+        # oae00320 和 OAE-00320 都按 OAE-320 搜索。
         file_number = r[1] + "-" + r[2]
 
     elif r := re.search(r"\d{2,}[A-Z]{2,}-\d{2,}[A-Z]?", filename):  # 提取类似259luxu-1456番号
