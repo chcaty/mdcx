@@ -9,6 +9,7 @@ from mdcx.config.enums import DownloadableFile, Language, Website
 from mdcx.config.models import Config, FieldConfig
 from mdcx.core import file_crawler
 from mdcx.core.file_crawler import FileScraper
+from mdcx.core.metadata_cache import MetadataCache
 from mdcx.gen.field_enums import CrawlerResultFields as Field
 from mdcx.models.enums import FileMode
 from mdcx.models.log_buffer import LogBuffer
@@ -28,12 +29,12 @@ def response(**fields):
     return CrawlerResponse(debug_info=CrawlerDebugInfo(), data=result)
 
 
-def make_scraper(run, **orders):
+def make_scraper(run, *, cache=None, **orders):
     async def get(site):
         return Mock(run=lambda request: run(site, request))
 
     config = Config(field_configs={Field(field): FieldConfig(site_prority=sites) for field, sites in orders.items()})
-    return FileScraper(config, Mock(get=get))
+    return FileScraper(config, Mock(get=get), cache=cache)
 
 
 @pytest.mark.asyncio
@@ -271,7 +272,8 @@ async def test_failed_or_cancelled_leader_never_strands_same_number(monkeypatch,
         finally:
             LogBuffer.clear_task()
 
-    scraper = make_scraper(run, title=[Website.JAVBUS], actors=[Website.JAVBUS])
+    cache = MetadataCache(10)
+    scraper = make_scraper(run, cache=cache, title=[Website.JAVBUS], actors=[Website.JAVBUS])
     async with asyncio.timeout(2), asyncio.TaskGroup() as group:
         leader = group.create_task(scrape())
         await started.wait()
@@ -282,7 +284,7 @@ async def test_failed_or_cancelled_leader_never_strands_same_number(monkeypatch,
         else:
             release.set()
     assert calls == 2 and follower.result().title == "Retry"
-    assert not scraper._locks
+    assert not cache._locks
 
 
 @pytest.mark.asyncio
