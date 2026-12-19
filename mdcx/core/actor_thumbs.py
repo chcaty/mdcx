@@ -3,6 +3,9 @@
 import asyncio
 import json
 import re
+import time
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from urllib.parse import quote, urljoin, urlsplit
 
 import aiofiles
@@ -49,10 +52,17 @@ def _directory(url: str, text: str) -> dict[str, str]:
     return portraits
 
 
+def _repo() -> str:
+    return str(manager.config.gfriends_github).rstrip("/").replace("github.com/", "raw.githubusercontent.com/")
+
+
 async def _gfriends() -> dict[str, str]:
-    repo = str(manager.config.gfriends_github).rstrip("/").replace("github.com/", "raw.githubusercontent.com/")
-    root = f"{repo}/master"
-    tree, _ = await manager.computed.async_client.get_json(f"{root}/Filetree.json")
+    root = f"{_repo()}/master"
+    try:
+        async with asyncio.timeout(15):
+            tree, _ = await manager.computed.async_client.get_json(f"{root}/Filetree.json")
+    except TimeoutError:
+        tree = None
     records = {}
     if isinstance(tree, dict) and isinstance(tree.get("Content"), dict):
         for group, files in sorted(tree["Content"].items()):
@@ -81,6 +91,56 @@ async def _gfriends() -> dict[str, str]:
     return index
 
 
+def _read_cache(path: Path, prefix: str) -> tuple[dict[str, str], bool]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            index = {k: v for k, v in data.items() if isinstance(v, str) and v.startswith(prefix)}
+            return index, time.time() - path.stat().st_mtime < 86400
+    except (OSError, ValueError):
+        pass
+    return {}, False
+
+
+def _save_cache(path: Path, index: dict[str, str]) -> None:
+    # 只缓存公开名录，不保存影片、查询记录和媒体文件路径。
+    with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete_on_close=False) as f:
+        json.dump(index, f, ensure_ascii=False)
+        f.close()
+        Path(f.name).replace(path)
+
+
+async def _load_index(source: str) -> dict[str, str]:
+    if source == "Gfriends":
+        path = resources.u("nfo-gfriends.json")
+        prefix = f"{_repo()}/master/Content/"
+    else:
+        path = resources.u(f"nfo-{urlsplit(source).hostname}.json")
+        prefix = f"https://{urlsplit(source).netloc}/"
+    cached, fresh = await asyncio.to_thread(_read_cache, path, prefix)
+    if cached and fresh:
+        return cached
+    index = {}
+    try:
+        if source == "Gfriends":
+            index = await _gfriends()
+        else:
+            async with asyncio.timeout(12):
+                html, _ = await manager.computed.async_client.get_text(source)
+            if html:
+                index = _directory(source, html)
+    except Exception as exc:
+        LogBuffer.log().write(f"\n 头像来源 {source} 读取失败 ({type(exc).__name__})")
+    if not index:
+        LogBuffer.log().write(f"\n 头像来源 {source} 暂不可用，{'使用缓存' if cached else '无缓存'}")
+        return cached
+    try:
+        await asyncio.to_thread(_save_cache, path, index)
+    except OSError:
+        LogBuffer.log().write(f"\n 头像来源 {source} 缓存写入失败")
+    return index
+
+
 class ActorThumbs:
     """A scrape batch shares each directory, including failed lookups."""
 
@@ -91,17 +151,7 @@ class ActorThumbs:
     async def _index(self, source: str) -> dict[str, str]:
         async with self._lock:
             if source not in self._indexes:
-                try:
-                    async with asyncio.timeout(12):
-                        if source == "Gfriends":
-                            index = await _gfriends()
-                        else:
-                            html, _ = await manager.computed.async_client.get_text(source)
-                            index = _directory(source, html) if html else {}
-                except Exception as exc:
-                    LogBuffer.log().write(f"\n 头像来源 {source} 读取失败 ({type(exc).__name__})")
-                    index = {}
-                self._indexes[source] = index
+                self._indexes[source] = await _load_index(source)
             return self._indexes[source]
 
     async def resolve(self, names: list[str]) -> dict[str, str]:
