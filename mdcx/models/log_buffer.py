@@ -1,5 +1,6 @@
 import asyncio
 import threading
+from collections.abc import Awaitable, Callable
 from warnings import deprecated
 
 
@@ -39,6 +40,21 @@ class LogBuffer:
         if category not in LogBuffer.all_buffers[task_id]:
             LogBuffer.all_buffers[task_id][category] = LogBuffer()
         return LogBuffer.all_buffers[task_id][category]
+
+    @staticmethod
+    def child[**P, T](func: Callable[P, Awaitable[T]], *args: P.args, **kwargs: P.kwargs):
+        """在创建子任务前捕获父日志，结束或取消时归并并清理。"""
+        log, error = LogBuffer.log(), LogBuffer.error()
+
+        async def run() -> T:
+            try:
+                return await func(*args, **kwargs)
+            finally:
+                log.buffer.extend(LogBuffer.log().buffer)
+                error.buffer.extend(LogBuffer.error().buffer)
+                LogBuffer.clear_task()
+
+        return run()
 
     @staticmethod
     def clear_task():

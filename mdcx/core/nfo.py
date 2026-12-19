@@ -33,6 +33,32 @@ from .actor_thumbs import ActorThumbs
 from .utils import render_name_template
 
 
+def _nfo_actors(data: CrawlersResult) -> list[str]:
+    actors = data.all_actors if NfoInclude.ACTOR_ALL in manager.config.nfo_include_new else data.actors
+    return actors or [manager.config.actor_no_name]
+
+
+async def prepare_actor_thumbs(data: CrawlersResult, output_dir: Path, portraits: ActorThumbs | None) -> dict[str, str]:
+    config = manager.config
+    if NfoInclude.ACTOR not in config.nfo_include_new:
+        return {}
+    actors = _nfo_actors(data)
+    online = EmbyAction.ACTOR_PHOTO_NET in config.emby_on
+    thumbs = data.actor_thumbs.copy() if online or config.main_mode == 4 else {}
+    try:
+        if config.nfo_actor_local:
+            return await (portraits or ActorThumbs()).local(actors, thumbs, output_dir)
+        if online and config.main_mode != 4:
+            missing = [name for name in actors if name not in thumbs]
+            if missing:
+                thumbs.update(await (portraits or ActorThumbs()).resolve(missing))
+    except Exception as exc:
+        LogBuffer.log().write(f"\n 头像获取失败，继续写入演员信息 ({type(exc).__name__})")
+        if config.nfo_actor_local:
+            return {}
+    return thumbs
+
+
 async def write_nfo(
     file_info: FileInfo,
     data: CrawlersResult,
@@ -40,6 +66,8 @@ async def write_nfo(
     output_dir: Path,
     update=False,
     portraits: ActorThumbs | None = None,
+    *,
+    prepared_thumbs: dict[str, str] | None = None,
 ) -> bool:
     start_time = time.time()
     download_files = manager.config.download_files
@@ -199,26 +227,11 @@ async def write_nfo(
             print(f"  <countrycode>{country}</countrycode>", file=code)
             print(f"  <country>{country}</country>", file=code)
 
-        # 输出男女演员
-        if NfoInclude.ACTOR_ALL in nfo_include_new:
-            actors = data.all_actors
-        else:
-            actors = data.actors
-        # 有演员时输出演员
         if NfoInclude.ACTOR in nfo_include_new:
-            if not actors:
-                actors = [manager.config.actor_no_name]
-            online = EmbyAction.ACTOR_PHOTO_NET in manager.config.emby_on
-            thumbs = data.actor_thumbs.copy() if online or manager.config.main_mode == 4 else {}
-            if manager.config.nfo_actor_local:
-                thumbs = await (portraits or ActorThumbs()).local(actors, thumbs, output_dir)
-            elif online and manager.config.main_mode != 4:
-                missing = [name for name in actors if name not in thumbs]
-                if missing:
-                    try:
-                        thumbs.update(await (portraits or ActorThumbs()).resolve(missing))
-                    except Exception as exc:
-                        LogBuffer.log().write(f"\n 头像获取失败，继续写入演员信息 ({type(exc).__name__})")
+            actors = _nfo_actors(data)
+            thumbs = prepared_thumbs
+            if thumbs is None:
+                thumbs = await prepare_actor_thumbs(data, output_dir, portraits)
             for name in actors:
                 print("  <actor>", file=code)
                 print("    <name>" + rep(name) + "</name>", file=code)

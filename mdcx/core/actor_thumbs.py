@@ -4,6 +4,8 @@ import asyncio
 import json
 import re
 import time
+from collections import defaultdict
+from collections.abc import AsyncIterator
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.parse import quote, urljoin, urlsplit
@@ -169,28 +171,38 @@ class ActorThumbs:
     def __init__(self):
         self._indexes: dict[str, dict[str, str]] = {}
         self._lock = asyncio.Lock()
+        self._index_locks = defaultdict(asyncio.Lock)
         self._local_files: dict[str, Path] | None = None
         self._downloads = asyncio.Semaphore(4)
 
     async def _index(self, source: str) -> dict[str, str]:
-        async with self._lock:
+        async with self._index_locks[source]:
             if source not in self._indexes:
                 self._indexes[source] = await _load_index(source)
             return self._indexes[source]
 
+    async def _sources(self) -> AsyncIterator[dict[str, str]]:
+        yield await self._index("Gfriends")
+        # 主库未命中才请求事务所目录。并行加载，始终按相同优先级选取。
+        async with asyncio.TaskGroup() as group:
+            agencies = [group.create_task(LogBuffer.child(self._index, site)) for site in (KRONE, LIGHT)]
+        for task in agencies:
+            yield task.result()
+
     async def resolve(self, names: list[str]) -> dict[str, str]:
         pending = {name: _aliases(name) for name in names if name and name != manager.config.actor_no_name}
         result = {}
-        for source in ("Gfriends", KRONE, LIGHT):
-            if not pending:
-                break
-            index = await self._index(source)
+        if not pending:
+            return result
+        async for index in self._sources():
             for name, aliases in list(pending.items()):
                 for alias in aliases:
                     if alias in index:
                         result[name] = index[alias]
                         del pending[name]
                         break
+            if not pending:
+                break
         if result or pending:
             LogBuffer.log().write(f"\n NFO 演员头像 {len(result)}/{len(result) + len(pending)}")
         return result
@@ -230,8 +242,7 @@ class ActorThumbs:
             tried.add(supplied)
             if image := await self._download(folder, name, supplied):
                 return image
-        for source in ("Gfriends", KRONE, LIGHT):
-            index = await self._index(source)
+        async for index in self._sources():
             for key in aliases:
                 url = index.get(key)
                 if url and url not in tried:
@@ -243,23 +254,29 @@ class ActorThumbs:
     async def local(self, names: list[str], supplied: dict[str, str], output_dir: Path) -> dict[str, str]:
         config = manager.config
         folder = output_dir / ".actors"
-        result = {}
-        for name in dict.fromkeys(names):
-            if not name or name == config.actor_no_name:
-                continue
+
+        async def prepare(name: str) -> str | None:
             try:
                 path = await self._local_file(folder, name, supplied.get(name, ""))
                 if path:
-                    result[name] = jellyfin_path(path, config.nfo_actor_local_root, config.nfo_actor_jellyfin_root)
+                    return jellyfin_path(path, config.nfo_actor_local_root, config.nfo_actor_jellyfin_root)
                 elif (
                     config.main_mode == 4
                     and ReadMode.READ_DOWNLOAD_AGAIN not in config.read_mode
                     and supplied.get(name)
                 ):
                     # 只读更新不发起网络请求，保留已填写的头像。
-                    result[name] = supplied[name]
+                    return supplied[name]
                 else:
                     LogBuffer.log().write(f"\n 缺少本地演员头像 {name}")
             except Exception as exc:
                 LogBuffer.log().write(f"\n 无法保存或映射演员头像 {name} ({exc})")
-        return result
+            return None
+
+        async with asyncio.TaskGroup() as group:
+            jobs = {
+                name: group.create_task(LogBuffer.child(prepare, name))
+                for name in dict.fromkeys(names)
+                if name and name != config.actor_no_name
+            }
+        return {name: path for name, task in jobs.items() if (path := task.result())}

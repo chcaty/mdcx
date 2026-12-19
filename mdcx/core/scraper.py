@@ -41,7 +41,7 @@ from .actor_thumbs import ActorThumbs
 from .file import creat_folder, deal_old_files, get_file_info_v2, get_output_name, move_movie
 from .file_crawler import FileScraper
 from .image import add_mark
-from .nfo import get_nfo_data, write_nfo
+from .nfo import get_nfo_data, prepare_actor_thumbs, write_nfo
 from .translate import translate_actor, translate_info, translate_title_outline
 from .utils import (
     add_definition_tag,
@@ -653,40 +653,59 @@ class Scraper:
             fanart_final_path,
         )
 
-        # 如果 final_pic_path 没处理过，这时才需要下载和加水印
-        if pic_final_catched and file_can_download:
-            # 下载thumb
-            if not await thumb_download(
-                res, other, file_info.cd_part, folder_new_path, thumb_final_path, thumb_candidates
-            ):
-                return None, None
+        # 头像独立于主图和剧照。提前启动，退出文件处理前必须收回子任务。
+        async with asyncio.TaskGroup() as group:
+            portraits = None
+            if update_nfo:
+                portraits = group.create_task(
+                    LogBuffer.child(prepare_actor_thumbs, res, folder_new_path, self.actor_thumbs)
+                )
 
-            # 下载艺术图
-            await fanart_download(res.number, other, file_info.cd_part, fanart_final_path)
+            # 如果 final_pic_path 没处理过，这时才需要下载和加水印
+            if pic_final_catched and file_can_download:
+                # 下载thumb
+                if not await thumb_download(
+                    res, other, file_info.cd_part, folder_new_path, thumb_final_path, thumb_candidates
+                ):
+                    if portraits:
+                        portraits.cancel()
+                    return None, None
 
-            # 下载poster
-            if not await poster_download(res, other, file_info.cd_part, folder_new_path, poster_final_path):
-                return None, None
+                # 下载艺术图
+                await fanart_download(res.number, other, file_info.cd_part, fanart_final_path)
 
-            # 清理冗余图片
-            await pic_some_deal(res.number, thumb_final_path, fanart_final_path)
+                # 下载poster
+                if not await poster_download(res, other, file_info.cd_part, folder_new_path, poster_final_path):
+                    if portraits:
+                        portraits.cancel()
+                    return None, None
 
-            # 加水印
-            await add_mark(other, file_info, res.mosaic)
+                # 清理冗余图片
+                await pic_some_deal(res.number, thumb_final_path, fanart_final_path)
 
-            # 下载剧照和剧照副本
-            if single_folder_catched:
-                await extrafanart_download(res.extrafanart, res.extrafanart_from, folder_new_path)
-                await extrafanart_copy2(folder_new_path)
-                await extrafanart_extras_copy(folder_new_path)
+                # 加水印
+                await add_mark(other, file_info, res.mosaic)
 
-            # 下载trailer、复制主题视频
-            # 因为 trailer也有带文件名，不带文件名两种情况，不能使用pic_final_catched。比如图片不带文件名，trailer带文件名这种场景需要支持每个分集去下载trailer
-            await trailer_download(res, folder_new_path, folder_old_path, naming_rule)
-            await copy_trailer_to_theme_videos(folder_new_path, naming_rule)
+                # 下载剧照和剧照副本
+                if single_folder_catched:
+                    await extrafanart_download(res.extrafanart, res.extrafanart_from, folder_new_path)
+                    await extrafanart_copy2(folder_new_path)
+                    await extrafanart_extras_copy(folder_new_path)
+
+                # 下载trailer、复制主题视频
+                # 因为 trailer也有带文件名，不带文件名两种情况，不能使用pic_final_catched。比如图片不带文件名，trailer带文件名这种场景需要支持每个分集去下载trailer
+                await trailer_download(res, folder_new_path, folder_old_path, naming_rule)
+                await copy_trailer_to_theme_videos(folder_new_path, naming_rule)
 
         # 生成nfo文件
-        if not await write_nfo(file_info, res, nfo_new_path, folder_new_path, update_nfo, self.actor_thumbs):
+        if not await write_nfo(
+            file_info,
+            res,
+            nfo_new_path,
+            folder_new_path,
+            update_nfo,
+            prepared_thumbs=portraits.result() if portraits else None,
+        ):
             return None, None
 
         # 移动字幕、种子、bif、trailer、其他文件

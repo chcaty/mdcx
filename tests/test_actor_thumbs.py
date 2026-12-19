@@ -15,6 +15,7 @@ from mdcx.config.resources import resources
 from mdcx.core.actor_thumbs import KRONE, LIGHT, ActorThumbs
 from mdcx.core.local_portraits import jellyfin_path
 from mdcx.core.nfo import get_nfo_data, write_nfo
+from mdcx.models.log_buffer import LogBuffer
 from mdcx.models.types import CrawlersResult, FileInfo
 
 
@@ -117,6 +118,42 @@ async def test_optional_avatars(client, tmp_path, mode):
     assert not xml.xpath("//actor/thumb")
     assert bool(xml.xpath("//actor/name")) == (mode != "disabled")
     assert client.get_json.await_count == (1 if mode == "fail" else 0)
+
+
+@pytest.mark.asyncio
+async def test_parallel_portraits_and_agencies(client, tmp_path):
+    pages = client.get_text.side_effect
+    started = set()
+    both = asyncio.Event()
+    downloads = asyncio.Event()
+    children = []
+
+    async def directory(url):
+        started.add(url)
+        if len(started) == 2:
+            both.set()
+        await both.wait()
+        return pages(url)
+
+    async def image(url):
+        children.append(asyncio.current_task())
+        LogBuffer.log().write("portrait downloaded")
+        if len(children) == 3:
+            downloads.set()
+        await downloads.wait()
+        return _image(), ""
+
+    client.get_text.side_effect = directory
+    client.get_content.side_effect = image
+    names = ["瀬戸環奈", "咲月ひな", "南日菜乃"]
+    async with asyncio.timeout(3):
+        paths = await ActorThumbs().local([*names, names[0]], {}, tmp_path)
+    assert list(paths) == names
+    assert all(Path(path).is_file() for path in paths.values())
+    assert client.get_text.await_count == 2
+    assert client.get_json.await_count == 1
+    assert LogBuffer.log().get().count("portrait downloaded") == 3
+    assert all(id(task) not in LogBuffer.all_buffers for task in children)
 
 
 def _image(fmt="JPEG"):
