@@ -1,7 +1,9 @@
+import json
 import re
 from collections import defaultdict
 from collections.abc import Sequence
 from typing import override
+from urllib.parse import unquote, urlsplit
 
 from parsel import Selector
 from patchright._impl._api_structures import SetCookieParam
@@ -10,6 +12,7 @@ from patchright.async_api import Browser
 from mdcx.base.web import check_url
 from mdcx.config.models import Website
 from mdcx.models.types import CrawlerInput
+from mdcx.number import numbers_match, split_number
 from mdcx.utils.dataclass import update_valid
 from mdcx.utils.gather_group import GatherGroup
 from mdcx.web_async import AsyncWebClient
@@ -17,6 +20,28 @@ from mdcx.web_async import AsyncWebClient
 from ..base import Context, CralwerException, CrawlerData, DetailPageParser, GenericBaseCrawler, is_valid
 from .parsers import Category, DigitalParser, MonoParser, RentalParser, parse_category
 from .tv import DmmTvResponse, FanzaResp, dmm_tv_com_payload, fanza_tv_payload
+
+
+def _check_page(html: Selector) -> None:
+    title = html.xpath("normalize-space(//title)").get("")
+    if "お住まいの地域からご利用になれません" in title:
+        raise CralwerException("DMM 当前地区不可用")
+    if "年齢認証" in title or "年齢確認" in title:
+        raise CralwerException("DMM 返回了年龄确认页")
+
+
+def _matches_product(number: str, url: str) -> bool:
+    # 只比较商品编号，忽略搜索词和跟踪参数。部分 CID 带有发行商前缀，如 h_086、1、n_709。
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if parts.scheme not in ("http", "https") or not host.endswith((".dmm.co.jp", ".dmm.com")):
+        return False
+    match = re.search(r"(?:^|[/?&])(?:cid|content|id)=([^/?&#]+)", parts.path + "?" + parts.query, re.I)
+    product = unquote(match[1] if match else parts.path.rstrip("/").rsplit("/", 1)[-1])
+    if numbers_match(number, product):
+        return True
+    code = re.sub(r"^(?:[a-z]_\d+|\d+)", "", product, flags=re.I)
+    return numbers_match(number, code)
 
 
 class DMMContext(Context):
@@ -62,17 +87,15 @@ class DmmCrawler(GenericBaseCrawler[DMMContext]):
     async def _generate_search_url(self, ctx) -> list[str] | None:
         number = ctx.input.number.lower()
 
-        if x := re.findall(r"[A-Za-z]+-?(\d+)", number):
-            digits = x[0]
-            if len(digits) >= 5 and digits.startswith("00"):
-                number = number.replace(digits, digits[2:])
-            elif len(digits) == 4:
-                number = number.replace("-", "0")  # https://github.com/sqzw-x/mdcx/issues/393
-
-        # 搜索结果多，但snis-027没结果
-        number_00 = number.replace("-", "00")
-        # 搜索结果少
-        number_no_00 = number.replace("-", "")
+        if parts := split_number(number):
+            prefix, digits = parts
+            if len(digits) == 5 and digits.startswith("00"):
+                digits = digits[2:]
+            number_00 = prefix.lower() + digits.zfill(5)
+            number_no_00 = prefix.lower() + digits
+        else:
+            number_00 = number.replace("-", "00")
+            number_no_00 = number.replace("-", "")
         ctx.number_00 = number_00
         ctx.number_no_00 = number_no_00
 
@@ -84,33 +107,25 @@ class DmmCrawler(GenericBaseCrawler[DMMContext]):
 
     @override
     async def _parse_search_page(self, ctx, html, search_url) -> list[str] | None:
+        _check_page(html)
         if "404 Not Found" in html.css("span.d-txten::text").get(""):
             raise CralwerException("404! 页面地址错误！")
 
-        # \"detailUrl\":\"https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ssni00103/?i3_ord=1\u0026i3_ref=search"
-        url_list = set(html.re(r'detailUrl\\":\\"(.*?)\\"'))
-        if not url_list:
-            ctx.debug(f"没有找到搜索结果: {ctx.input.number} {search_url=}")
+        # 页面脚本可能直接嵌入 JSON，也可能将 JSON 转义为字符串。
+        urls = []
+        for raw in html.re(r'"detailUrl\\?"\s*:\s*\\?"([^"]*?)\\?"'):
+            try:
+                url = json.loads(f'"{raw}"')
+                if "\\" in url:
+                    url = json.loads(f'"{url}"')
+                if parse_category(url) != Category.OTHER and _matches_product(ctx.input.number, url):
+                    urls.append(url)
+            except ValueError:
+                continue
+        if not urls:
+            ctx.debug(f"没有找到匹配的搜索结果: {ctx.input.number} {search_url=}")
             return None
-
-        number_parts: re.Match[str] | None = re.search(r"(\d*[a-z]+)?-?(\d+)", ctx.input.number.lower())
-        if not number_parts:
-            ctx.debug(f"无法从番号 {ctx.input.number} 提取前缀和数字")
-            return None
-        prefix = number_parts.group(1)
-        digits = number_parts.group(2)
-        n1 = f"{prefix}{digits:0>5}"
-        n2 = f"{prefix}{digits}"
-
-        res = []
-        for u in url_list:
-            # https://tv.dmm.co.jp/list/?content=mide00726&i3_ref=search&i3_ord=1
-            # https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=mide00726/?i3_ref=search&i3_ord=2
-            # https://www.dmm.com/mono/dvd/-/detail/=/cid=n_709mmrak089sp/?i3_ref=search&i3_ord=1
-            if re.search(rf"[^a-z]{n1}[^0-9]", u) or re.search(rf"[^a-z]{n2}[^0-9]", u):
-                res.append(u.encode("utf-8").decode("unicode_escape"))
-
-        return res
+        return list(dict.fromkeys(urls))
 
     @classmethod
     def _get_parser(cls, category: Category):
@@ -127,7 +142,10 @@ class DmmCrawler(GenericBaseCrawler[DMMContext]):
         d = defaultdict(list)
         for url in detail_urls:
             category = parse_category(url)
-            d[category].append(url)
+            if category != Category.OTHER:
+                d[category].append(url)
+        if not d:
+            raise CralwerException("未找到支持的 DMM 详情页类型")
 
         async with GatherGroup[CrawlerData]() as group:
             for url in d[Category.FANZA_TV]:
@@ -149,36 +167,37 @@ class DmmCrawler(GenericBaseCrawler[DMMContext]):
                     group.add(self.fetch_and_parse(ctx, u, parser))
 
         res = None
+        failures = []
         for r in group.results[::-1]:
-            if isinstance(r, Exception):  # 预计只会返回空值, 不会抛出异常
-                ctx.debug(f"预料之外的异常: {r}")
+            if isinstance(r, Exception):
+                failures.append(str(r) or type(r).__name__)
+                ctx.debug(f"DMM 详情页失败: {r}")
                 continue
             if res is None:
                 res = r
             else:
                 res = update_valid(res, r, is_valid)
 
+        if res is None:
+            raise CralwerException("；".join(dict.fromkeys(failures)) or "未获取到 DMM 详情")
         return res
 
     async def fetch_fanza_tv(self, ctx: Context, detail_url: str) -> CrawlerData:
         cid = re.search(r"content=([^&/]+)", detail_url)
         if not cid:
-            ctx.debug(f"无法从 DMM TV URL 提取 cid: {detail_url}")
-            return CrawlerData()
+            raise CralwerException("无法从 FANZA TV 链接提取 cid")
         cid = cid.group(1)
 
         response, error = await self.async_client.post_json(
             "https://api.tv.dmm.co.jp/graphql", json_data=fanza_tv_payload(cid)
         )
         if response is None:
-            ctx.debug(f"Fanza TV API 请求失败: {cid=} {error=}")
-            return CrawlerData()
+            raise CralwerException(f"FANZA TV API 请求失败: {error}")
         try:
             resp = FanzaResp.model_validate(response)
             data = resp.data.fanzaTvPlus.content
         except Exception as e:
-            ctx.debug(f"Fanza TV API 响应解析失败: {e}")
-            return CrawlerData()
+            raise CralwerException("FANZA TV API 响应解析失败") from e
 
         extrafanart = []
         for sample_pic in data.samplePictures:
@@ -216,21 +235,18 @@ class DmmCrawler(GenericBaseCrawler[DMMContext]):
     async def fetch_dmm_tv(self, ctx: Context, detail_url: str) -> CrawlerData:
         season_id = re.search(r"seasonId=(\d+)", detail_url)
         if not season_id:
-            ctx.debug(f"无法从 DMM TV URL 提取 seasonId: {detail_url}")
-            return CrawlerData()
+            raise CralwerException("无法从 DMM TV 链接提取 seasonId")
         season_id = season_id.group(1)
         response, error = await self.async_client.post_json(
             "https://api.tv.dmm.com/graphql", json_data=dmm_tv_com_payload(season_id)
         )
         if response is None:
-            ctx.debug(f"DMM TV API 请求失败: {season_id=} {error=}")
-            return CrawlerData()
+            raise CralwerException(f"DMM TV API 请求失败: {error}")
         try:
             resp = DmmTvResponse.model_validate(response)
             data = resp.data.video
         except Exception as e:
-            ctx.debug(f"DMM TV API 响应解析失败: {e}")
-            return CrawlerData()
+            raise CralwerException("DMM TV API 响应解析失败") from e
 
         studio = ""
         if r := [item.staffName for item in data.staffs if item.roleName in ["制作プロダクション", "制作", "制作著作"]]:
@@ -255,14 +271,18 @@ class DmmCrawler(GenericBaseCrawler[DMMContext]):
     async def fetch_and_parse(self, ctx: DMMContext, detail_url: str, parser: DetailPageParser) -> CrawlerData:
         html, error = await self._fetch_detail(ctx, detail_url)
         if html is None:
-            ctx.debug(f"详情页请求失败: {error=}")
-            return CrawlerData()
+            raise CralwerException(f"详情页请求失败: {error}")
         ctx.debug(f"详情页请求成功: {detail_url=}")
-        return await parser.parse(ctx, Selector(html), external_id=detail_url)
+        page = Selector(text=html)
+        _check_page(page)
+        data = await parser.parse(ctx, page, external_id=detail_url)
+        if not is_valid(data.title) and not is_valid(data.thumb) and not is_valid(data.outline):
+            raise CralwerException("DMM 详情页缺少影片信息")
+        return data
 
     @override
     async def _fetch_detail(self, ctx: DMMContext, url: str, use_browser=None) -> tuple[str | None, str]:
-        if parse_category(url) not in (Category.DIGITAL):
+        if parse_category(url) != Category.DIGITAL:
             return await super()._fetch_detail(ctx, url, False)  # 对于确定不需要浏览器的, 强制不使用
         return await super()._fetch_detail(ctx, url, None)
 
