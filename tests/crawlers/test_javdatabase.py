@@ -88,3 +88,50 @@ def test_upgrade_field_priorities():
     assert fields["runtime"]["site_prority"] == ["javbus"]
     assert "javdatabase" not in fields["outline"]["site_prority"]
     assert not Config.update(data)
+
+
+CARD = """
+<div class="card-body">
+<p class="pcard"><a href="/movies/t38-069/">T38-069</a></p>
+<div class="movie-cover-thumb"><img src="/covers/thumb/55/55t3800069ps.webp"></div>
+<div class="mt-auto"><a href="/movies/t38-069/">Example</a> 2026-08-10 </div>
+<a href="/studios/tma/">TMA</a>
+</div>
+"""
+
+
+@pytest.mark.asyncio
+async def test_javdatabase_public_search_after_forbidden():
+    wrong = CARD.replace("T38-069", "T38-069A").replace("Example", "Wrong")
+    client = Mock(get_text=AsyncMock(side_effect=[(None, "HTTP 403"), (f"<main>{wrong}{CARD}</main>", "")]))
+    task = CrawlerInput.empty()
+    task.number = "T38-00069"
+    result = await JavDatabaseCrawler(client).run(task)
+    data = result.data
+    assert data and data.title == "Example" and data.number == "T38-069"
+    assert data.release == "2026-08-10" and data.studio == "TMA"
+    assert data.fanza_id == "55t3800069" and data.poster.endswith("/55t3800069ps.webp")
+    assert data.external_id == "https://www.javdatabase.com/movies/t38-069/"
+    assert not data.actors and not data.outline
+    assert result.debug_info.search_urls == ["https://www.javdatabase.com/?s=T38-069"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("card", [CARD.replace("t38-069", "t38-0690"), CARD.replace("T38-069", "T38-069A"), ""])
+async def test_javdatabase_no_inexact_card_on_403(card):
+    client = Mock(get_text=AsyncMock(side_effect=[(None, "HTTP 403"), (f"<main>{card}</main>", "")]))
+    task = CrawlerInput.empty()
+    task.number = "T38-069"
+    result = await JavDatabaseCrawler(client).run(task)
+    assert not result.data and "403" in str(result.debug_info.error)
+
+
+@pytest.mark.asyncio
+async def test_javdatabase_no_substitution_for_manual_link():
+    client = Mock(get_text=AsyncMock(return_value=(None, "HTTP 403")))
+    task = CrawlerInput.empty()
+    task.number = "T38-069"
+    task.appoint_url = "https://example.org/item/"
+    result = await JavDatabaseCrawler(client).run(task)
+    assert not result.data
+    client.get_text.assert_awaited_once()
