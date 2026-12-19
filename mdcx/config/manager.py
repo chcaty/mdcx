@@ -48,14 +48,20 @@ class ConfigManager:
         computed = self._compute(config)
         self.config, self.computed = config, computed
 
+    @staticmethod
+    def read_config(path: Path) -> tuple[Config, list[str]]:
+        """读取并迁移一份配置，供新任务使用，不切换应用当前配置。"""
+        data = json.loads(path.read_text(encoding="UTF-8"))
+        migrations = Config.update(data)
+        return Config.model_validate(data), migrations
+
     def load(self) -> list[str]:
         self.last_migrations = []
         if self._path.suffix == ".ini":  # handle v1 config
             return self.handle_v1()
         try:
-            d = json.loads(self._path.read_text(encoding="UTF-8"))
-            self.last_migrations = Config.update(d)
-            self.apply(Config.model_validate(d))
+            config, self.last_migrations = self.read_config(self._path)
+            self.apply(config)
             return []
         except Exception as e:
             self.apply(Config())

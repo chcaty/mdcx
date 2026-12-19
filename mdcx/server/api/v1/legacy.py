@@ -1,7 +1,7 @@
 from asyncio import create_task
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field, HttpUrl
 
 from mdcx.base.file import newtdisk_creat_symlink
@@ -12,20 +12,20 @@ from mdcx.tools.emby_actor_image import update_emby_actor_photo
 from mdcx.tools.emby_actor_info import show_emby_actor_list, update_emby_actor_info
 from mdcx.tools.subtitle import add_sub_for_all_video
 
+from .batches import Batches
+from .batches import router as batch_router
 from .dependencies import Scrapes, Settings
 from .utils import check_path_access
 
 router = APIRouter(prefix="/legacy", tags=["Legacy"])
+router.include_router(batch_router)
 
 
 @router.post("/scrape", summary="开始刮削", operation_id="startScrape")
-async def start_scrape(manager: Settings, scrapes: Scrapes):
+async def start_scrape(scrapes: Scrapes, batches: Batches, response: Response):
     """使用当前配置运行刮削流程, 无需额外参数"""
     try:
-        errors = manager.load()
-        if errors:
-            raise HTTPException(status_code=500, detail=f"Configuration errors: {', '.join(errors)}")
-        scrapes.start()
+        batches.register(scrapes.start(), response)
         return {"message": "Scraping started."}
     except HTTPException:
         raise
@@ -39,11 +39,11 @@ class ScrapeFileBody(BaseModel):
 
 
 @router.post("/scrape/single", summary="单文件刮削", operation_id="scrapeSingleFile")
-async def scrape_single(body: ScrapeFileBody, scrapes: Scrapes):
+async def scrape_single(body: ScrapeFileBody, scrapes: Scrapes, batches: Batches, response: Response):
     p = Path(body.path)
     check_path_access(p, *SAFE_DIRS)
     try:
-        scrapes.single(p, body.url)
+        batches.register(scrapes.single(p, body.url), response)
         return {"message": "Single file scraping started."}
     except UnsupportedSite as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -69,10 +69,10 @@ async def create_symlink(body: CreateSoftlinksBody):
 
 
 @router.post("/subtitles", summary="检查并添加字幕", operation_id="addSubtitles")
-async def add_subtitles():
+async def add_subtitles(scrapes: Scrapes):
     """检查媒体库字幕情况并自动添加 (依据本地字幕包)"""
     try:
-        create_task(add_sub_for_all_video())
+        create_task(add_sub_for_all_video(scrapes))
         return {"message": "Subtitle check and add task completed. Check logs for results."}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

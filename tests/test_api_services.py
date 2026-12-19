@@ -23,6 +23,7 @@ def api(tmp_path, monkeypatch):
         compute=lambda config: Mock(source=config),
     )
     scrapes = Mock()
+    scrapes.start.return_value = scrapes.single.return_value = None
     monkeypatch.setattr(legacy, "SAFE_DIRS", [tmp_path])
     app = FastAPI()
     app.include_router(config.router)
@@ -75,3 +76,62 @@ def test_openapi_hides_injected_dependencies(api):
     assert schema["/legacy/scrape"]["post"]["operationId"] == "startScrape"
     assert not schema["/legacy/scrape/single"]["post"].get("parameters")
     assert [p["name"] for p in schema["/config/switch"]["post"]["parameters"]] == ["name"]
+
+
+def test_http_controls_only_targeted_batch(api):
+    from concurrent.futures import Future
+
+    from mdcx.core.control import BatchHandle
+    from mdcx.models.flags import _Flags
+
+    client, _, scrapes = api
+    a, b = [
+        BatchHandle(Mock(id=key), _Flags(total_count=count), Mock(), Future())
+        for count, key in enumerate(["a", "b"], 1)
+    ]
+    scrapes.start.side_effect = [a, b]
+    for handle in (a, b):
+        reply = client.post("/legacy/scrape")
+        assert reply.headers["X-MDCx-Batch-Id"] == handle.id
+    url = "/legacy/scrape/batches/"
+    assert client.get(url + "b").json()["total"] == 2
+    for action in ("pause", "resume", "cancel"):
+        assert client.post(url + "a/" + action).status_code == 200
+        getattr(a.control, action).assert_called_once_with()
+        getattr(b.control, action).assert_not_called()
+    a.future.set_result(None)
+    assert client.get(url + "a").status_code == 404
+    assert client.get(url + "b").status_code == 200
+    b.future.set_result(None)
+
+
+@pytest.mark.asyncio
+async def test_websocket_result_and_progress_tagged_by_batch(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from mdcx.server.signals import ServerSignals, websocket_manager
+
+    send = AsyncMock()
+    monkeypatch.setattr(websocket_manager, "broadcast", send)
+    sink = ServerSignals("unique", loop=asyncio.get_running_loop())
+    await asyncio.to_thread(sink.exec_set_processbar.emit, 45)
+    await asyncio.to_thread(sink.show_log_text, "done")
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert send.await_count == 2
+    assert all(item.args[0].data["batch_id"] == "unique" for item in send.await_args_list)
+
+
+@pytest.mark.asyncio
+async def test_request_snapshot_does_not_overwrite_running_settings(tmp_path):
+    settings = ConfigManager(
+        mark_file=tmp_path / "active", default_path=tmp_path / "config.json", compute=lambda c: Mock()
+    )
+    original = settings.config
+    settings.config.thread_time = 33
+    settings.save()
+    settings.config.thread_time = 22
+    service = await get_scrapes(settings)
+    assert service.current is None
+    assert settings.config is original and settings.config.thread_time == 22
