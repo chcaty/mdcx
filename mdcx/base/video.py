@@ -1,3 +1,4 @@
+import asyncio
 import shutil
 from pathlib import Path
 
@@ -6,8 +7,9 @@ import aiofiles.os
 from ..config.extend import get_movie_path_setting
 from ..config.manager import manager
 from ..signals import signal
-from ..utils.file import copy_file_async, move_file_async
+from ..utils.file import copy_file_async
 from .file import movie_lists
+from .image import sync_stills
 
 
 async def add_del_extras(mode: str) -> None:
@@ -31,29 +33,12 @@ async def add_del_extras(mode: str) -> None:
     extrafanart_folder_path_list.sort()
     total_count = len(extrafanart_folder_path_list)
     new_count = 0
-    count = 0
-    for each in extrafanart_folder_path_list:
-        extrafanart_folder_path = each / "extrafanart"
-        extrafanart_copy_folder_path = each / "behind the scenes"
-        count += 1
-        if mode == "add":
-            if not await aiofiles.os.path.exists(extrafanart_copy_folder_path):
-                shutil.copytree(extrafanart_folder_path, extrafanart_copy_folder_path)
-                filelist = await aiofiles.os.listdir(extrafanart_copy_folder_path)
-                for file in filelist:
-                    file_new_name = file.replace("jpg", "mp4")
-                    file_path = extrafanart_copy_folder_path / file
-                    file_new_path = extrafanart_copy_folder_path / file_new_name
-                    await move_file_async(file_path, file_new_path)
-                signal.show_log_text(f" {count} new extras: \n  {extrafanart_copy_folder_path}")
-                new_count += 1
-            else:
-                signal.show_log_text(f" {count} old extras: \n  {extrafanart_copy_folder_path}")
-        else:
-            if await aiofiles.os.path.exists(extrafanart_copy_folder_path):
-                shutil.rmtree(extrafanart_copy_folder_path, ignore_errors=True)
-                signal.show_log_text(f" {count} del extras: \n  {extrafanart_copy_folder_path}")
-                new_count += 1
+    for count, each in enumerate(extrafanart_folder_path_list, 1):
+        dest = each / "behind the scenes"
+        changed = await asyncio.to_thread(sync_stills, each, dest, numbered=False, remove=mode != "add")
+        if changed:
+            signal.show_log_text(f" {count} {mode}: {dest} ({changed})")
+            new_count += 1
 
     signal.show_log_text(f"\nDone! \n Total: {total_count}  {mode} copy: {new_count} ")
     signal.show_log_text("================================================================================")

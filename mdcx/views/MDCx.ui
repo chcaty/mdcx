@@ -9908,8 +9908,8 @@
                         <string notr="true">color: rgb(8, 128, 128);</string>
                       </property>
                       <property name="text">
-                        <string>&lt;p style='line-height:20px'&gt;复制剧照到视频下的 behind the scenes
-                          目录，Emby 浏览时，剧照会作为附加内容在详情页下方显示。&lt;br&gt;&lt;/p&gt;</string>
+                        <string>&lt;p style='line-height:20px'&gt;将剧照保存到 behind the scenes
+                          目录，保留图片格式。优先创建硬链接，文件系统不支持时复制。&lt;br&gt;&lt;/p&gt;</string>
                       </property>
                       <property name="alignment">
                         <set>Qt::AlignLeading|Qt::AlignLeft|Qt::AlignTop</set>
@@ -9934,7 +9934,7 @@
                         <item>
                           <widget class="QCheckBox" name="checkBox_extras">
                             <property name="text">
-                              <string>剧照作为附加内容显示</string>
+                              <string>另存剧照到花絮目录</string>
                             </property>
                           </widget>
                         </item>

@@ -240,6 +240,7 @@ class Config(BaseModel):
     success_file_rename: bool = Field(default=True, title="成功后重命名文件")
     del_empty_folder: bool = Field(default=True, title="删除空目录")
     show_poster: bool = Field(default=True, title="显示海报")
+    still_defaults_version: int = Field(default=1, title="剧照默认配置版本")
     download_files: list[DownloadableFile] = Field(
         default_factory=lambda: [
             DownloadableFile.POSTER,
@@ -248,8 +249,6 @@ class Config(BaseModel):
             DownloadableFile.EXTRAFANART,
             DownloadableFile.TRAILER,
             DownloadableFile.NFO,
-            DownloadableFile.EXTRAFANART_EXTRAS,
-            DownloadableFile.EXTRAFANART_COPY,
             DownloadableFile.THEME_VIDEOS,
             DownloadableFile.IGNORE_PIC_FAIL,
             DownloadableFile.IGNORE_YOUMA,
@@ -655,6 +654,15 @@ class Config(BaseModel):
         处理字段变更.
         """
         changes: list[str] = []
+        # 只迁移旧版完整的默认组合，保留自定义选择及升级后手动重新开启的副本。
+        if "still_defaults_version" not in d:
+            files = d.get("download_files")
+            copies = {DownloadableFile.EXTRAFANART_EXTRAS, DownloadableFile.EXTRAFANART_COPY}
+            defaults = Config.model_fields["download_files"].get_default(call_default_factory=True)
+            if isinstance(files, list) and set(files) == set(defaults) | copies:
+                d["download_files"] = [file for file in files if file not in copies]
+                changes.append("Disabled redundant still copies in legacy defaults")
+            d["still_defaults_version"] = 1
         disabled_sites = set(DISABLED_CRAWLER_REASONS)
         for field_name in DEFAULT_SITE_GROUPS:
             if field_name not in d:

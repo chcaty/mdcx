@@ -1,5 +1,6 @@
+import asyncio
+import filecmp
 import shutil
-import time
 import traceback
 from pathlib import Path
 
@@ -12,74 +13,81 @@ from ..config.manager import manager
 from ..config.resources import resources
 from ..models.log_buffer import LogBuffer
 from ..signals import signal
-from ..utils import get_used_time
 from ..utils.file import check_pic_async, move_file_async
 from .file import movie_lists
 
 
+def sync_stills(folder: Path, destination: Path, *, numbered: bool, remove: bool = False) -> int:
+    """只操作剧照文件，保留其它花絮、视频和用户已有的同名文件。"""
+    source = folder / "extrafanart"
+    if not source.is_dir() or source.is_symlink() or destination.is_symlink():
+        return 0
+    root = folder.resolve()
+    target = destination.resolve()
+    if not target.is_relative_to(root) or target == root or target.is_relative_to(source.resolve()):
+        return 0
+    count = 0
+    for picture in source.iterdir():
+        if (
+            picture.is_symlink()
+            or not picture.is_file()
+            or picture.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}
+        ):
+            continue
+        name = picture.name.removeprefix("fanart") if numbered else picture.name
+        path = target / name
+        if remove:
+            # 旧版批量复制未去除 fanart 前缀。
+            for candidate in {path, target / picture.name}:
+                if (
+                    not candidate.is_symlink()
+                    and candidate.is_file()
+                    and filecmp.cmp(candidate, picture, shallow=False)
+                ):
+                    candidate.unlink()
+                    count += 1
+            continue
+        if path.is_symlink() or path.exists():
+            continue
+        target.mkdir(parents=True, exist_ok=True)
+        try:
+            path.hardlink_to(picture)
+        except FileExistsError:
+            continue
+        except OSError:
+            # 网络盘等文件系统可能不支持硬链接。
+            try:
+                with picture.open("rb") as src, path.open("xb") as dst:
+                    shutil.copyfileobj(src, dst)
+            except FileExistsError:
+                continue
+        count += 1
+    if remove and count:
+        try:
+            target.rmdir()  # 仅删除空目录
+        except OSError:
+            pass
+    return count
+
+
 async def extrafanart_copy2(folder_path: Path):
-    start_time = time.time()
-    download_files = manager.config.download_files
-    keep_files = manager.config.keep_files
-    extrafanart_copy_folder = manager.config.extrafanart_folder
-    extrafanart_path = folder_path / "extrafanart"
-    extrafanart_copy_path = folder_path / extrafanart_copy_folder
-
-    # 如果不保留，不下载，删除返回
-    if KeepableFile.EXTRAFANART_COPY not in keep_files and DownloadableFile.EXTRAFANART_COPY not in download_files:
-        if await aiofiles.os.path.exists(extrafanart_copy_path):
-            shutil.rmtree(extrafanart_copy_path, ignore_errors=True)
+    config = manager.config
+    if DownloadableFile.EXTRAFANART_COPY not in config.download_files:
         return
-
-    # 如果保留，并且存在，返回
-    if KeepableFile.EXTRAFANART_COPY in keep_files and await aiofiles.os.path.exists(extrafanart_copy_path):
-        LogBuffer.log().write(f"\n 🍀 Extrafanart_copy done! (old)({get_used_time(start_time)}s) ")
+    dest = folder_path / config.extrafanart_folder
+    if KeepableFile.EXTRAFANART_COPY in config.keep_files and await aiofiles.os.path.exists(dest):
         return
-
-    # 如果不下载，返回
-    if DownloadableFile.EXTRAFANART_COPY not in download_files:
-        return
-
-    if not await aiofiles.os.path.exists(extrafanart_path):
-        return
-
-    if await aiofiles.os.path.exists(extrafanart_copy_path):
-        shutil.rmtree(extrafanart_copy_path, ignore_errors=True)
-    shutil.copytree(extrafanart_path, extrafanart_copy_path)
-
-    filelist = await aiofiles.os.listdir(extrafanart_copy_path)
-    for each in filelist:
-        file_new_name = each.replace("fanart", "")
-        file_path = extrafanart_copy_path / each
-        file_new_path = extrafanart_copy_path / file_new_name
-        await move_file_async(file_path, file_new_path)
-    LogBuffer.log().write(f"\n 🍀 ExtraFanart_copy done! (copy extrafanart)({get_used_time(start_time)}s)")
+    count = await asyncio.to_thread(sync_stills, folder_path, dest, numbered=True)
+    LogBuffer.log().write(f"\n 🍀 新增剧照副本 {count} 张")
 
 
 async def extrafanart_extras_copy(folder_path: Path):
-    start_time = time.time()
-    download_files = manager.config.download_files
-    extrafanart_path = folder_path / "extrafanart"
-    extrafanart_extra_path = folder_path / "behind the scenes"
-
-    if DownloadableFile.EXTRAFANART_EXTRAS not in download_files:
-        if await aiofiles.os.path.exists(extrafanart_extra_path):
-            shutil.rmtree(extrafanart_extra_path, ignore_errors=True)
+    if DownloadableFile.EXTRAFANART_EXTRAS not in manager.config.download_files:
         return True
-
-    if not await aiofiles.os.path.exists(extrafanart_path):
+    if not await aiofiles.os.path.exists(folder_path / "extrafanart"):
         return False
-
-    if await aiofiles.os.path.exists(extrafanart_extra_path):
-        shutil.rmtree(extrafanart_extra_path)
-    shutil.copytree(extrafanart_path, extrafanart_extra_path)
-    filelist = await aiofiles.os.listdir(extrafanart_extra_path)
-    for each in filelist:
-        file_new_name = each.replace("jpg", "mp4")
-        file_path = extrafanart_extra_path / each
-        file_new_path = extrafanart_extra_path / file_new_name
-        await move_file_async(file_path, file_new_path)
-    LogBuffer.log().write(f"\n 🍀 Extrafanart_extras done! (copy extrafanart)({get_used_time(start_time)}s)")
+    count = await asyncio.to_thread(sync_stills, folder_path, folder_path / "behind the scenes", numbered=False)
+    LogBuffer.log().write(f"\n 🍀 新增花絮图片 {count} 张")
     return True
 
 
@@ -235,23 +243,12 @@ async def add_del_extrafanart_copy(mode: str) -> None:
     extrafanart_folder_path_list.sort()
     total_count = len(extrafanart_folder_path_list)
     new_count = 0
-    count = 0
-    for each in extrafanart_folder_path_list:
-        extrafanart_folder_path = each / "extrafanart"
-        extrafanart_copy_folder_path = each / extrafanart_folder
-        count += 1
-        if mode == "add":
-            if not await aiofiles.os.path.exists(extrafanart_copy_folder_path):
-                shutil.copytree(extrafanart_folder_path, extrafanart_copy_folder_path)
-                signal.show_log_text(f" {count} new copy: \n  {extrafanart_copy_folder_path}")
-                new_count += 1
-            else:
-                signal.show_log_text(f" {count} old copy: \n  {extrafanart_copy_folder_path}")
-        else:
-            if await aiofiles.os.path.exists(extrafanart_copy_folder_path):
-                shutil.rmtree(extrafanart_copy_folder_path, ignore_errors=True)
-                signal.show_log_text(f" {count} del copy: \n  {extrafanart_copy_folder_path}")
-                new_count += 1
+    for count, each in enumerate(extrafanart_folder_path_list, 1):
+        dest = each / extrafanart_folder
+        changed = await asyncio.to_thread(sync_stills, each, dest, numbered=True, remove=mode != "add")
+        if changed:
+            signal.show_log_text(f" {count} {mode}: {dest} ({changed})")
+            new_count += 1
 
     signal.show_log_text(f"\nDone! \n Total: {total_count}  {mode} copy: {new_count} ")
     signal.show_log_text("================================================================================")

@@ -1136,12 +1136,9 @@ async def deal_old_files(
 
         # extrafanart副本
         try:
-            if await aiofiles.os.path.exists(extrafanart_copy_new_path):
-                if str(extrafanart_copy_old_path).lower() != str(
-                    extrafanart_copy_new_path
-                ).lower() and await aiofiles.os.path.exists(extrafanart_copy_old_path):
-                    shutil.rmtree(extrafanart_copy_old_path, ignore_errors=True)
-            elif await aiofiles.os.path.exists(extrafanart_copy_old_path):
+            if not await aiofiles.os.path.exists(extrafanart_copy_new_path) and await aiofiles.os.path.exists(
+                extrafanart_copy_old_path
+            ):
                 await move_file_async(extrafanart_copy_old_path, extrafanart_copy_new_path)
         except Exception:
             signal.show_log_text(traceback.format_exc())
@@ -1156,12 +1153,9 @@ async def deal_old_files(
             await move_file_async(theme_videos_old_path, theme_videos_new_path)
 
         # 附加视频
-        if await aiofiles.os.path.exists(extrafanart_extra_new_path):
-            if str(extrafanart_extra_old_path).lower() != str(
-                extrafanart_extra_new_path
-            ).lower() and await aiofiles.os.path.exists(extrafanart_extra_old_path):
-                shutil.rmtree(extrafanart_extra_old_path, ignore_errors=True)
-        elif await aiofiles.os.path.exists(extrafanart_extra_old_path):
+        if not await aiofiles.os.path.exists(extrafanart_extra_new_path) and await aiofiles.os.path.exists(
+            extrafanart_extra_old_path
+        ):
             await move_file_async(extrafanart_extra_old_path, extrafanart_extra_new_path)
 
     return pic_final_catched, single_folder_catched

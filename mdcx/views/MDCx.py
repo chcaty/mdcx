@@ -10502,9 +10502,9 @@ class Ui_MDCx(object):
         self.checkBox_official_big_pic.setText(_translate("MDCx", "启用片商官网查找高清图"))
         self.label_398.setText(_translate("MDCx", "将从片商官网搜索高清图，当图片不高清时会继续使用 Google 搜图"))
         self.groupBox_66.setTitle(_translate("MDCx", "显示剧照"))
-        self.label_333.setText(_translate("MDCx", "<p style=\'line-height:20px\'>复制剧照到视频下的 behind the scenes\n"
-"                          目录，Emby 浏览时，剧照会作为附加内容在详情页下方显示。<br></p>"))
-        self.checkBox_extras.setText(_translate("MDCx", "剧照作为附加内容显示"))
+        self.label_333.setText(_translate("MDCx", "<p style=\'line-height:20px\'>将剧照保存到 behind the scenes\n"
+"                          目录，保留图片格式。优先创建硬链接，文件系统不支持时复制。<br></p>"))
+        self.checkBox_extras.setText(_translate("MDCx", "另存剧照到花絮目录"))
         self.pushButton_add_all_extras.setText(_translate("MDCx", "为所有视频复制剧照"))
         self.pushButton_del_all_extras.setText(_translate("MDCx", "删除所有复制的剧照"))
         self.tabWidget.setTabText(self.tabWidget.indexOf(self.tab_4), _translate("MDCx", " 下载 "))
