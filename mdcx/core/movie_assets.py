@@ -7,10 +7,13 @@ from ..base.file import (
     pic_some_deal,
 )
 from ..base.image import extrafanart_copy2, extrafanart_extras_copy
+from ..config.models import Config
 from ..models.types import FileInfo
 from .actor_thumbs import ActorThumbs
 from .image import add_mark
-from .nfo import get_nfo_data, missing_nfo_fields, prepare_actor_thumbs, write_nfo
+from .nfo import write_nfo
+from .nfo_cast import missing_nfo_fields, prepare_actor_thumbs
+from .nfo_reader import get_nfo_data
 from .pipeline import Movie, Output, Result
 from .web import (
     extrafanart_download,
@@ -25,18 +28,27 @@ from .web import (
 @dataclass(slots=True)
 class MovieSidecars:
     actors: ActorThumbs
+    config: Config
 
     async def read(self, file: FileInfo) -> Result:
-        return await get_nfo_data(file.file_path, file.number)
+        return await get_nfo_data(file.file_path, file.number, config=self.config)
 
     async def portraits(self, movie: Movie, out: Output) -> dict[str, str]:
-        return await prepare_actor_thumbs(movie.data, out.paths.folder, self.actors, movie.file.folder_path)
+        return await prepare_actor_thumbs(
+            movie.data, out.paths.folder, self.actors, movie.file.folder_path, config=self.config
+        )
 
     async def write(self, movie: Movie, out: Output, photos: dict[str, str] | None) -> bool:
         if photos is not None:
-            out.other.missing.extend(missing_nfo_fields(movie.data, photos))
+            out.other.missing.extend(missing_nfo_fields(movie.data, photos, config=self.config))
         return await write_nfo(
-            movie.file, movie.data, out.paths.nfo, out.paths.folder, movie.update_nfo, prepared_thumbs=photos
+            movie.file,
+            movie.data,
+            out.paths.nfo,
+            out.paths.folder,
+            movie.update_nfo,
+            prepared_thumbs=photos,
+            config=self.config,
         )
 
 

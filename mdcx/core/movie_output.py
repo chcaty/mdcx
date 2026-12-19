@@ -20,7 +20,9 @@ from ..models.flags import FileDoneDict, _Flags
 from ..models.log_buffer import LogBuffer
 from ..models.types import OtherInfo
 from ..utils.file import copy_file_async, move_file_async
-from .file import creat_folder, deal_old_files, get_output_name, move_movie
+from .existing_files import deal_old_files
+from .file import creat_folder, move_movie
+from .naming import get_output_name
 from .pipeline import Movie, Output
 
 
@@ -46,12 +48,19 @@ class MovieStorage:
     async def prepare(self, movie: Movie) -> Output | None:
         file, data = movie.file, movie.data
         folders = self.paths_for(file.file_path)
-        paths = get_output_name(file, data, folders.success_folder, file.file_ex)
+        paths = get_output_name(file, data, folders.success_folder, file.file_ex, config=self.config)
         if not self._reserve(paths.video, file.file_path):
             return None
         other = OtherInfo.empty()
         if not await creat_folder(
-            other, data, paths.folder, file.file_path, paths.video, paths.named_thumb, paths.named_poster
+            other,
+            data,
+            paths.folder,
+            file.file_path,
+            paths.video,
+            paths.named_thumb,
+            paths.named_poster,
+            config=self.config,
         ):
             return None
         if not self.flags.file_done_dic.get(data.number):
@@ -82,6 +91,8 @@ class MovieStorage:
             paths.poster,
             paths.thumb,
             paths.fanart,
+            config=self.config,
+            flags=self.flags,
         )
 
     async def move(self, movie: Movie, out: Output, *, sort_only: bool) -> bool:
@@ -93,7 +104,7 @@ class MovieStorage:
             await move_torrent(source, target, file.file_name, movie.number, paths.stem)
             await move_bif(source, target, file.file_name, paths.stem)
             await move_other_file(movie.data.number, source, target, file.file_name, paths.stem)
-        return await move_movie(out.other, file, out.source_path, paths.video)
+        return await move_movie(out.other, file, out.source_path, paths.video, config=self.config)
 
     async def record(self, source: Path, target: Path) -> None:
         await save_success_list(source, target)

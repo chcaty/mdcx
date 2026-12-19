@@ -56,9 +56,9 @@ class Scraper:
             else FilePipeline(
                 policy=FilePolicy.from_config(manager.config),
                 check=check_file,
-                metadata=MovieMetadata(self.file_scraper),
+                metadata=MovieMetadata(self.file_scraper, manager.config),
                 storage=MovieStorage(manager.config, Flags, get_movie_path_setting),
-                nfo=MovieSidecars(self.actor_thumbs),
+                nfo=MovieSidecars(self.actor_thumbs, manager.config),
                 artwork=download_artwork,
             )
         )

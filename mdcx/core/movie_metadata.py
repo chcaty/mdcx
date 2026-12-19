@@ -2,11 +2,12 @@
 
 from dataclasses import dataclass
 
+from ..config.models import Config
 from ..models.enums import FileMode
 from ..models.log_buffer import LogBuffer
 from ..models.types import CrawlersResult, FileInfo
 from .file_crawler import FileScraper
-from .nfo import restore_missing_outline
+from .nfo_reader import restore_missing_outline
 from .pipeline import Movie
 from .translate import translate_actor, translate_info, translate_title_outline
 from .utils import (
@@ -23,6 +24,7 @@ from .utils import (
 @dataclass(slots=True)
 class MovieMetadata:
     source: FileScraper
+    config: Config
 
     async def fetch(self, file: FileInfo, mode: FileMode, update: bool) -> Movie | None:
         task = file.crawl_task()
@@ -32,7 +34,7 @@ class MovieMetadata:
         covers = self.source.thumb_candidates(task, data) if data.thumb_fallback_sites else None
         data.letters = file.letters
         if update and mode != FileMode.Single:
-            await restore_missing_outline(data, file.file_path)
+            await restore_missing_outline(data, file.file_path, config=self.config)
         file.mosaic = data.mosaic
         return Movie(file, data, file.number, update, True, covers)
 

@@ -4,7 +4,7 @@ from pathlib import Path
 from ..manual import ManualConfig
 from .enums import Website
 from .manager import manager
-from .models import CleanAction
+from .models import CleanAction, Config
 
 
 @dataclass
@@ -20,27 +20,31 @@ class MoviePathSetting:
 
 
 def get_movie_path_setting(file_path: Path | None = None) -> MoviePathSetting:
+    return resolve_movie_paths(manager.config, manager.data_folder, file_path)
+
+
+def resolve_movie_paths(config: Config, data_folder: Path, file_path: Path | None = None) -> MoviePathSetting:
     # 先把'\'转成'/'以便判断是路径还是目录
-    movie_path = manager.config.media_path  # 用户设置的扫描媒体路径
+    movie_path = config.media_path  # 用户设置的扫描媒体路径
     if movie_path == "":  # 未设置为空时，使用用户数据目录
-        movie_path = manager.data_folder
+        movie_path = data_folder
     movie_path = Path(movie_path)
     end_folder_name = movie_path.name
     # 用户设置的软链接输出目录
-    softlink_path = Path(manager.config.softlink_path.replace("end_folder_name", end_folder_name))
+    softlink_path = Path(config.softlink_path.replace("end_folder_name", end_folder_name))
     # 用户设置的成功输出目录
-    success_folder = Path(manager.config.success_output_folder.replace("end_folder_name", end_folder_name))
+    success_folder = Path(config.success_output_folder.replace("end_folder_name", end_folder_name))
     # 用户设置的失败输出目录
-    failed_folder = Path(manager.config.failed_output_folder.replace("end_folder_name", end_folder_name))
+    failed_folder = Path(config.failed_output_folder.replace("end_folder_name", end_folder_name))
     # 用户设置的排除目录, 转换相对路径
     ignore_dirs = []
-    for f in manager.config.folders:
+    for f in config.folders:
         p = Path(f.replace("end_folder_name", end_folder_name))
         if not p.is_absolute():
             p = movie_path / p
         ignore_dirs.append(p)
     # 用户设置的剧照副本目录
-    extrafanart_folder = Path(manager.config.extrafanart_folder)
+    extrafanart_folder = Path(config.extrafanart_folder)
 
     # 转换相对路径
     if not softlink_path.is_absolute():
@@ -53,7 +57,7 @@ def get_movie_path_setting(file_path: Path | None = None) -> MoviePathSetting:
     if file_path:
         file_path = Path(file_path)
         temp_path = movie_path
-        if manager.config.scrape_softlink_path:
+        if config.scrape_softlink_path:
             temp_path = softlink_path
         if "first_folder_name" in success_folder.as_posix() or "first_folder_name" in failed_folder.as_posix():
             first_folder_name = file_path.relative_to(temp_path).parts

@@ -8,6 +8,7 @@ import aiofiles.os
 from ..base.number import deal_actor_more
 from ..config.enums import FieldRule, Language, NfoInclude, NoEscape, TagInclude
 from ..config.manager import manager
+from ..config.models import Config
 from ..config.resources import resources
 from ..gen.field_enums import CrawlerResultFields
 from ..manual import ManualConfig
@@ -245,6 +246,8 @@ def render_name_template(
     show_cnword: bool,
     show_moword: bool,
     should_escape_result: bool,
+    *,
+    config: Config,
 ) -> tuple[str, str, str, str, str, str]:
     """
     将模板字符串替换成实际值
@@ -297,7 +300,7 @@ def render_name_template(
     if not show_moword:
         m_word = ""
     # 判断后缀字段顺序
-    suffix_sort_list = manager.config.suffix_sort
+    suffix_sort_list = config.suffix_sort
     for each in suffix_sort_list:
         if each == "moword":
             number += m_word
@@ -312,12 +315,12 @@ def render_name_template(
     if not series:
         series = "未知系列"
     if not actor:
-        actor = manager.config.actor_no_name
+        actor = config.actor_no_name
     if not year:
         year = "0000"
     if not score:
         score = "0.0"
-    release = get_new_release(release, manager.config.release_rule)
+    release = get_new_release(release, config.release_rule)
     # 获取演员
     first_actor = actor.split(",").pop(0)
     all_actor = deal_actor_more(json_data.all_actor)
