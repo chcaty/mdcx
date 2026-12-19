@@ -1,20 +1,10 @@
-#!/usr/bin/env python3
 import re
-import time
+from urllib.parse import urljoin
 
 from lxml import etree
 
-from ..config.manager import manager
-from ..models.log_buffer import LogBuffer
-
-
-def getActorPhoto(actor):
-    actor = actor.split(",")
-    data = {}
-    for i in actor:
-        actor_photo = {i: ""}
-        data.update(actor_photo)
-    return data
+from ..config.enums import Website
+from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
 
 
 def getTitle(response):
@@ -42,10 +32,6 @@ def getRuntime(response):
 def getSeries(html):
     result = str(html.xpath('//div[@class="col-md-9"]/a[contains(@href,"/series/")]/text()')).strip(" ['']")
     return result
-
-
-def getWebsite(detail_page):
-    return "https:" + detail_page.xpath('//a[contains(text(),"简体中文")]/@href')[0]
 
 
 def getNum(response, number):
@@ -92,7 +78,7 @@ def getExtraFanart(htmlcode):
 
 
 def getCoverSmall(detail_page):
-    return str(detail_page.xpath('//img[@class="img-responsive"]/@src')[0])
+    return detail_page.xpath('string(//img[@class="img-responsive"]/@src)')
 
 
 def getTag(response):  # 获取演员
@@ -104,54 +90,44 @@ def getOutline(detail_page):
     return detail_page.xpath("string(/html/body/div[2]/div[1]/div[1]/div[2]/div[3]/div/text())")
 
 
-async def main(
-    number,
-    appoint_url="",
-    **kwargs,
-):
-    start_time = time.time()
-    website_name = "jav321"
-    LogBuffer.req().write(f"-> {website_name}")
-    title = ""
-    cover_url = ""
-    poster_url = ""
-    image_download = False
-    image_cut = "right"
-    mosaic = "有码"
-    web_info = "\n       "
-    LogBuffer.info().write(" \n    🌐 jav321")
-    debug_info = ""
+class Jav321Crawler(BaseCrawler):
+    @classmethod
+    def site(cls) -> Website:
+        return Website.JAV321
 
-    try:
-        result_url = "https://www.jav321.com/search"
-        if appoint_url != "":
-            result_url = appoint_url
-            debug_info = f"番号地址: {result_url}"
-            LogBuffer.info().write(web_info + debug_info)
+    @classmethod
+    def base_url_(cls) -> str:
+        return "https://www.jav321.com"
+
+    async def _scrape(self, ctx: Context) -> CrawlerData:
+        number = ctx.input.number
+        appoint_url = ctx.input.appoint_url
+        title = ""
+        cover_url = ""
+        poster_url = ""
+        image_download = False
+        image_cut = "right"
+        mosaic = "有码"
+
+        if appoint_url:
+            response = await self._request_text(ctx, appoint_url)
         else:
-            debug_info = f'搜索地址: {result_url} {{"sn": {number}}}'
-            LogBuffer.info().write(web_info + debug_info)
-        response, error = await manager.computed.async_client.post_text(result_url, data={"sn": number})
-        if response is None:
-            debug_info = f"网络请求错误: {error}"
-            LogBuffer.info().write(web_info + debug_info)
-            raise Exception(debug_info)
+            result_url = self.base_url + "/search"
+            ctx.debug_info.search_urls = [result_url]
+            response, error = await self.async_client.post_text(result_url, data={"sn": number})
+            if response is None:
+                raise CralwerException(f"网络请求错误: {error}")
         if "AVが見つかりませんでした" in response:
-            debug_info = "搜索结果: 未匹配到番号！"
-            LogBuffer.info().write(web_info + debug_info)
-            raise Exception(debug_info)
+            raise CralwerException("搜索结果: 未匹配到番号！")
         detail_page = etree.fromstring(response, etree.HTMLParser())
-        website = getWebsite(detail_page)
+        href = detail_page.xpath('string(//a[contains(text(),"简体中文")]/@href)')
+        website = appoint_url or (urljoin(self.base_url, href) if href else "")
         if website:
-            debug_info = f"番号地址: {website} "
-            LogBuffer.info().write(web_info + debug_info)
+            ctx.debug(f"番号地址: {website} ")
         actor = getActor(response)
-        actor_photo = getActorPhoto(actor)
         title = getTitle(response).strip()  # 获取标题
         if not title:
-            debug_info = "数据获取失败: 未获取到标题！"
-            LogBuffer.info().write(web_info + debug_info)
-            raise Exception(debug_info)
+            raise CralwerException("数据获取失败: 未获取到标题！")
         cover_url = getCover(detail_page)  # 获取cover
         poster_url = getCoverSmall(detail_page)
         if not cover_url:
@@ -207,69 +183,26 @@ async def main(
             if each == studio:
                 mosaic = "无码"
                 break
-        try:
-            dic = {
-                "number": number,
-                "title": title,
-                "originaltitle": title,
-                "actor": actor,
-                "outline": outline,
-                "originalplot": outline,
-                "tag": tag,
-                "release": release,
-                "year": year,
-                "runtime": runtime,
-                "score": score,
-                "series": series,
-                "director": "",
-                "studio": studio,
-                "publisher": studio,
-                "source": "jav321",
-                "website": website,
-                "actor_photo": actor_photo,
-                "thumb": cover_url,
-                "poster": poster_url,
-                "extrafanart": extrafanart,
-                "trailer": "",
-                "image_download": image_download,
-                "image_cut": image_cut,
-                "mosaic": mosaic,
-                "wanted": "",
-            }
-            debug_info = "数据获取成功！"
-            LogBuffer.info().write(web_info + debug_info)
-
-        except Exception as e:
-            debug_info = f"数据生成出错: {str(e)}"
-            LogBuffer.info().write(web_info + debug_info)
-            raise Exception(debug_info)
-
-    except Exception as e:
-        LogBuffer.error().write(str(e))
-        dic = {
-            "title": "",
-            "thumb": "",
-            "website": "",
-        }
-    dic = {website_name: {"zh_cn": dic, "zh_tw": dic, "jp": dic}}
-    LogBuffer.req().write(f"({round(time.time() - start_time)}s) ")
-    return dic
-
-
-if __name__ == "__main__":
-    # print(main('blk-495'))
-    # print(main('hkgl-004'))
-    # print(main('snis-333'))
-    # print(main('GERK-326'))
-    # print(main('msfh-010'))
-    # print(main('msfh-010'))
-    # print(main('kavr-065'))
-    # print(main('ssni-645'))
-    # print(main('sivr-038'))
-    # print(main('ara-415'))
-    # print(main('luxu-1257'))
-    # print(main('heyzo-1031'))
-    # print(main('ABP-905'))
-    # print(main('heyzo-1031', ''))
-    # print(main('ymdd-173', 'https://www.jav321.com/video/ymdd00173'))
-    print(main("MIST-409"))
+        return CrawlerData(
+            number=number,
+            title=title,
+            originaltitle=title,
+            actors=split_values(actor),
+            outline=outline,
+            originalplot=outline,
+            tags=split_values(tag),
+            release=release,
+            year=year,
+            runtime=runtime,
+            score=score,
+            series=series,
+            studio=studio,
+            publisher=studio,
+            external_id=website,
+            thumb=cover_url,
+            poster=poster_url,
+            extrafanart=extrafanart,
+            image_download=image_download,
+            image_cut=image_cut,
+            mosaic=mosaic,
+        )

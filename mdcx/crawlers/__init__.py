@@ -4,87 +4,66 @@ from ..config.models import Website
 from . import (
     airav,
     airav_cc,
-    avsex,
     avsox,
-    cableav,
-    cnmdb,
-    dahlia,
-    faleno,
     fantastica,
-    fc2,
-    fc2club,
-    fc2hub,
-    fc2ppvdb,
     freejavbt,
     getchu,
     getchu_dmm,
     giga,
-    hdouban,
     hscangku,
     iqqtv_new,
-    jav321,
     javbus,
-    javday,
     javlibrary_new,
-    kin8,
-    love6,
-    lulubar,
-    madouqu,
-    mdtv,
     mgstage,
-    mmtv,
     mywife,
-    official,
-    prestige,
     theporndb,
-    xcity,
 )
+from .avsex import AvsexCrawler
 from .avwho import AvWhoCrawler
 from .base import get_crawler, register_crawler
 from .base.compat import get_v1_crawler, register_v1_crawler
+from .cableav import CableavCrawler
+from .cnmdb import CnmdbCrawler
+from .dahlia import DahliaCrawler
 from .dmm_new import DmmCrawler
+from .faleno import FalenoCrawler
+from .fc2 import Fc2Crawler
+from .fc2club import Fc2clubCrawler
+from .fc2hub import Fc2hubCrawler
+from .fc2ppvdb import Fc2ppvdbCrawler
+from .hdouban import HdoubanCrawler
+from .jav321 import Jav321Crawler
 from .javcodewiki import JavCodeWikiCrawler
 from .javdatabase import JavDatabaseCrawler
+from .javday import JavDayCrawler
 from .javdb_new import JavdbCrawler
+from .kin8 import Kin8Crawler
+from .love6 import Love6Crawler
+from .lulubar import LulubarCrawler
+from .madouqu import MadouquCrawler
+from .mdtv import MdtvCrawler
+from .mmtv import MmtvCrawler
+from .official import OfficialCrawler
+from .prestige import PrestigeCrawler
 from .voiceavi import VoiceAviCrawler
+from .xcity import XcityCrawler
 
 CRAWLER_FUNCS: list[tuple[Website, Callable]] = [
-    (Website.MMTV, mmtv.main),
     (Website.AIRAV_CC, airav_cc.main),  # lang
     (Website.AIRAV, airav.main),  # lang
-    (Website.AVSEX, avsex.main),
     (Website.AVSOX, avsox.main),
-    (Website.CABLEAV, cableav.main),
-    (Website.CNMDB, cnmdb.main),
-    (Website.DAHLIA, dahlia.main),
-    (Website.FALENO, faleno.main),
     (Website.FANTASTICA, fantastica.main),
-    (Website.FC2, fc2.main),
-    (Website.FC2CLUB, fc2club.main),
-    (Website.FC2HUB, fc2hub.main),
-    (Website.FC2PPVDB, fc2ppvdb.main),
     (Website.FREEJAVBT, freejavbt.main),
     (Website.GETCHU_DMM, getchu_dmm.main),
     (Website.GETCHU, getchu.main),
     (Website.GIGA, giga.main),
-    (Website.HDOUBAN, hdouban.main),
     (Website.HSCANGKU, hscangku.main),
     (Website.IQQTV, iqqtv_new.main),  # lang
-    (Website.JAV321, jav321.main),
     (Website.JAVBUS, javbus.main),
-    (Website.JAVDAY, javday.main),
     (Website.JAVLIBRARY, javlibrary_new.main),  # lang
-    (Website.KIN8, kin8.main),
-    (Website.LOVE6, love6.main),
-    (Website.LULUBAR, lulubar.main),
-    (Website.MADOUQU, madouqu.main),
-    (Website.MDTV, mdtv.main),
     (Website.MGSTAGE, mgstage.main),
     (Website.MYWIFE, mywife.main),
-    (Website.OFFICIAL, official.main),
-    (Website.PRESTIGE, prestige.main),
     (Website.THEPORNDB, theporndb.main),
-    (Website.XCITY, xcity.main),
 ]
 
 
@@ -94,6 +73,27 @@ register_crawler(JavCodeWikiCrawler)
 register_crawler(JavdbCrawler)
 register_crawler(JavDatabaseCrawler)
 register_crawler(VoiceAviCrawler)
+register_crawler(AvsexCrawler)
+register_crawler(CableavCrawler)
+register_crawler(CnmdbCrawler)
+register_crawler(DahliaCrawler)
+register_crawler(FalenoCrawler)
+register_crawler(Fc2Crawler)
+register_crawler(Fc2clubCrawler)
+register_crawler(Fc2hubCrawler)
+register_crawler(Fc2ppvdbCrawler)
+register_crawler(HdoubanCrawler)
+register_crawler(Jav321Crawler)
+register_crawler(JavDayCrawler)
+register_crawler(Kin8Crawler)
+register_crawler(Love6Crawler)
+register_crawler(LulubarCrawler)
+register_crawler(MadouquCrawler)
+register_crawler(MdtvCrawler)
+register_crawler(MmtvCrawler)
+register_crawler(PrestigeCrawler)
+register_crawler(XcityCrawler)
+register_crawler(OfficialCrawler)
 for site, func in CRAWLER_FUNCS:
     register_v1_crawler(site, func)
 

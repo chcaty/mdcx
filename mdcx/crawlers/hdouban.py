@@ -1,13 +1,10 @@
-#!/usr/bin/env python3
 import os
 import re
-import time
 
 import zhconv
 
 from ..config.enums import Website
-from ..config.manager import manager
-from ..models.log_buffer import LogBuffer
+from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
 
 
 def get_api_actor(actor_list):
@@ -30,15 +27,6 @@ def get_api_extrafanart(extrafanart_list):
     for each in extrafanart_list:
         extrafanart.append(each["big_img"])
     return extrafanart
-
-
-def get_actor_photo(actor):
-    actor = actor.split(",")
-    data = {}
-    for i in actor:
-        actor_photo = {i: ""}
-        data.update(actor_photo)
-    return data
 
 
 def get_year(release):
@@ -176,46 +164,46 @@ def get_number_list(file_name, number, appoint_number):  # 处理国产番号
     return number_list, filename_list
 
 
-async def main(
-    number,
-    appoint_url="",
-    file_path="",
-    appoint_number="",
-    mosaic="",
-    **kwargs,
-):
-    start_time = time.time()
-    number = number.strip()
-    website_name = "hdouban"
-    LogBuffer.req().write(f"-> {website_name}")
+class HdoubanCrawler(BaseCrawler):
+    @classmethod
+    def site(cls) -> Website:
+        return Website.HDOUBAN
 
-    real_url = appoint_url
-    cover_url = ""
-    image_cut = ""
-    image_download = False
-    url_search = ""
-    mosaic = ""
-    web_info = "\n       "
-    LogBuffer.info().write(" \n    🌐 hdouban")
-    debug_info = ""
-    cover_url = ""
-    poster = ""
-    outline = ""
-    director = ""
-    studio = ""
-    title = ""
-    release = ""
-    runtime = ""
-    score = ""
-    series = ""
-    trailer = ""
-    hdouban_url = manager.config.get_site_url(Website.HDOUBAN, "https://ormtgu.com")
+    @classmethod
+    def base_url_(cls) -> str:
+        return "https://ormtgu.com"
 
-    # real_url = 'https://byym21.com/moviedetail/153858'
-    # real_url = 'https://byym21.com/moviedetail/2202'
-    # real_url = 'https://byym21.com/moviedetail/435868'
+    async def _scrape(self, ctx: Context) -> CrawlerData:
+        number = ctx.input.number
+        appoint_url = ctx.input.appoint_url
+        file_path = str(ctx.input.file_path or "")
+        appoint_number = ctx.input.appoint_number
+        mosaic = ctx.input.mosaic
+        number = number.strip()
 
-    try:  # 捕获主动抛出的异常
+        real_url = appoint_url
+        cover_url = ""
+        image_cut = ""
+        image_download = False
+        url_search = ""
+        mosaic = ""
+        cover_url = ""
+        poster = ""
+        outline = ""
+        director = ""
+        studio = ""
+        title = ""
+        release = ""
+        runtime = ""
+        score = ""
+        series = ""
+        trailer = ""
+        hdouban_url = self.base_url
+
+        # real_url = 'https://byym21.com/moviedetail/153858'
+        # real_url = 'https://byym21.com/moviedetail/2202'
+        # real_url = 'https://byym21.com/moviedetail/435868'
+
         if not real_url:
             number_org = [number]
             file_name = os.path.splitext(os.path.split(file_path)[1])[0].upper() if file_path else ""
@@ -226,27 +214,18 @@ async def main(
                 total_number_list = number_org + number_list + filename_list
             number_list_new = list(set(total_number_list))
             number_list_new.sort(key=total_number_list.index)
-
             for number in number_list_new:
                 # https://api.6dccbca.com/api/search?search=JUL-401&ty=movie&page=1&pageSize=12
                 # https://api.6dccbca.com/api/search?ty=movie&search=heyzo-1032&page=1&pageSize=12
                 url_search = f"https://api.6dccbca.com/api/search?ty=movie&search={number}&page=1&pageSize=12"
-                debug_info = f"搜索地址: {url_search} "
-                LogBuffer.info().write(web_info + debug_info)
-
-                # ========================================================================搜索番号
-                html_search, error = await manager.computed.async_client.get_json(url_search)
+                ctx.debug(f"搜索地址: {url_search} ")
+                html_search, error = await self.async_client.get_json(url_search)
                 if html_search is None:
-                    debug_info = f"网络请求错误: {error} "
-                    LogBuffer.info().write(web_info + debug_info)
-                    raise Exception(debug_info)
+                    raise CralwerException(f"网络请求错误: {error} ")
                 try:
                     result = html_search["data"]["list"]
                 except Exception:
-                    debug_info = f"搜索结果解析错误: {str(html_search)} "
-                    LogBuffer.info().write(web_info + debug_info)
-                    raise Exception(debug_info)
-
+                    raise CralwerException(f"搜索结果解析错误: {str(html_search)} ")
                 temp_number = number.upper().replace("-", "").strip()
                 bingo = False
                 for each in result:
@@ -261,37 +240,25 @@ async def main(
                 if bingo:
                     break
             else:
-                debug_info = "搜索结果: 未匹配到番号！"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-
+                raise CralwerException("搜索结果: 未匹配到番号！")
         if real_url:
-            debug_info = f"番号地址: {real_url} "
-            LogBuffer.info().write(web_info + debug_info)
-
+            ctx.debug(f"番号地址: {real_url} ")
             # 请求api获取详细数据
             detail_id = re.findall(r"moviedetail/(\d+)", real_url)
             if not detail_id:
-                debug_info = f"详情页链接中未获取到详情页 ID: {detail_id}"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-
+                raise CralwerException(f"详情页链接中未获取到详情页 ID: {detail_id}")
             detail_url = "https://api.6dccbca.com/api/movie/detail"
             data = {"id": str(detail_id[0])}
-            response, error = await manager.computed.async_client.post_json(detail_url, data=data)
+            response, error = await self.async_client.post_json(detail_url, data=data)
             if response is None:
-                debug_info = f"网络请求错误: {error}"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
+                raise CralwerException(f"网络请求错误: {error}")
             res = response["data"]
             number = res["number"]
             if not re.search(r"n\d{3,}", number):
                 number = number.upper()
             title = res["name"].replace(number, "").strip()
             if not title:
-                debug_info = "数据获取失败: 未获取到title！"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
+                raise CralwerException("数据获取失败: 未获取到title！")
             cover_url = res["big_cove"]
             poster = res["small_cover"]
             actor = get_api_actor(res["actors"])
@@ -307,65 +274,30 @@ async def main(
             extrafanart = get_api_extrafanart(res["map"])
             year = get_year(release)
             mosaic = get_mosaic(title, studio, tag, mosaic)
-
             # 清除标题中的演员
-            actor_photo = get_actor_photo(actor)
-            try:
-                dic = {
-                    "number": number,
-                    "title": title,
-                    "originaltitle": title,
-                    "actor": actor,
-                    "outline": outline,
-                    "originalplot": outline,
-                    "tag": tag,
-                    "release": release.replace("N/A", ""),
-                    "year": year,
-                    "runtime": str(runtime).replace("N/A", ""),
-                    "score": str(score).replace("N/A", ""),
-                    "series": series.replace("N/A", ""),
-                    "director": director.replace("N/A", ""),
-                    "studio": studio.replace("N/A", ""),
-                    "publisher": studio,
-                    "source": "hdouban",
-                    "actor_photo": actor_photo,
-                    "thumb": cover_url,
-                    "poster": poster,
-                    "extrafanart": extrafanart,
-                    "trailer": trailer,
-                    "image_download": image_download,
-                    "image_cut": image_cut,
-                    "mosaic": mosaic,
-                    "website": re.sub(r"http[s]?://[^/]+", hdouban_url, real_url),
-                    "wanted": "",
-                }
-                debug_info = "数据获取成功！"
-                LogBuffer.info().write(web_info + debug_info)
-
-            except Exception as e:
-                debug_info = f"数据生成出错: {str(e)}"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-    except Exception as e:
-        # print(traceback.format_exc())
-        LogBuffer.error().write(str(e))
-        dic = {
-            "title": "",
-            "thumb": "",
-            "website": "",
-        }
-    dic = {website_name: {"zh_cn": dic, "zh_tw": dic, "jp": dic}}
-    LogBuffer.req().write(f"({round(time.time() - start_time)}s) ")
-    return dic
-
-
-if __name__ == "__main__":
-    # yapf: disable
-    # print(main('MKY-JB-010 '))
-    # print(main('91CM-248 '))    # 无结果
-    # print(main('MDTZ-059'))
-    # print(main('SSIS-334'))
-    # print(main('snis-036')) # 双人
-    # print(main('SSNI-826'))
-    # print(main('大胸母女勾引家教被爆操'))
-    print(main('CEMD-248'))  # print(main('TMG-019'))  # print(main('FC2-2473284 '))  # print(main('SHYN-147 '))    # 有系列  # print(main('MIAE-346'))     # 无结果  # print(main('STARS-191'))    # poster图片  # print(main('abw-157'))  # print(main('abs-141'))  # print(main('HYSD-00083'))  # print(main('IESP-660'))  # print(main('n1403'))  # print(main('GANA-1910'))  # print(main('heyzo-1031'))  # print(main('x-art.19.11.03'))  # print(main('032020-001'))  # print(main('S2M-055'))  # print(main('LUXU-1217'))  # print(main('1101132', ''))  # print(main('OFJE-318'))  # print(main('110119-001'))  # print(main('abs-001'))  # print(main('SSIS-090', ''))  # print(main('SSIS-090', ''))  # print(main('SNIS-016', ''))  # print(main('HYSD-00083', ''))  # print(main('IESP-660', ''))  # print(main('n1403', ''))  # print(main('GANA-1910', ''))  # print(main('heyzo-1031', ''))  # print(main('x-art.19.11.03'))  # print(main('032020-001', ''))  # print(main('S2M-055', ''))  # print(main('LUXU-1217', ''))  # print(main('x-art.19.11.03', ''))
+            return CrawlerData(
+                number=number,
+                title=title,
+                originaltitle=title,
+                actors=split_values(actor),
+                outline=outline,
+                originalplot=outline,
+                tags=split_values(tag),
+                release=release.replace("N/A", ""),
+                year=year,
+                runtime=str(runtime).replace("N/A", ""),
+                score=str(score).replace("N/A", ""),
+                series=series.replace("N/A", ""),
+                directors=split_values(director.replace("N/A", "")),
+                studio=studio.replace("N/A", ""),
+                publisher=studio,
+                thumb=cover_url,
+                poster=poster,
+                extrafanart=extrafanart,
+                trailer=trailer,
+                image_download=image_download,
+                image_cut=image_cut,
+                mosaic=mosaic,
+                external_id=re.sub("http[s]?://[^/]+", hdouban_url, real_url),
+            )
+        raise CralwerException("未找到匹配的详情页")

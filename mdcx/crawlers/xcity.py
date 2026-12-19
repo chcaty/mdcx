@@ -1,12 +1,11 @@
 #!/usr/bin/python
 import re
-import time
 
 from lxml import etree
 
-from ..config.manager import manager
-from ..models.log_buffer import LogBuffer
+from ..config.enums import Website
 from ..number import resolve_scraped_number
+from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
 
 
 def getTitle(html):
@@ -26,16 +25,6 @@ def getActor(html):
     except Exception:
         result = ""
     return result
-
-
-def getActorPhoto(actor):
-    actor = actor.split(",")
-    d = {}
-    for i in actor:
-        if "," not in i:
-            p = {i: ""}
-            d.update(p)
-    return d
 
 
 def getCover(html):
@@ -127,69 +116,48 @@ def getSeries(html):
     return result
 
 
-async def main(
-    number,
-    appoint_url="",
-    **kwargs,
-):
-    start_time = time.time()
-    website_name = "xcity"
-    LogBuffer.req().write(f"-> {website_name}")
+class XcityCrawler(BaseCrawler):
+    @classmethod
+    def site(cls) -> Website:
+        return Website.XCITY
 
-    real_url = appoint_url
-    cover_url = ""
-    poster_url = ""
-    image_download = False
-    image_cut = "right"
-    dic = {}
-    web_info = "\n       "
-    LogBuffer.info().write(" \n    🌐 xcity")
-    debug_info = ""
+    @classmethod
+    def base_url_(cls) -> str:
+        return "https://xcity.jp"
 
-    try:
+    async def _scrape(self, ctx: Context) -> CrawlerData:
+        number = ctx.input.number
+        appoint_url = ctx.input.appoint_url
+
+        real_url = appoint_url
+        cover_url = ""
+        poster_url = ""
+        image_download = False
+        image_cut = "right"
+
         if not real_url:
-            url_search = "https://xcity.jp/result_published/?q=" + number.replace("-", "")
-            debug_info = f"搜索地址: {url_search} "
-            LogBuffer.info().write(web_info + debug_info)
-
-            html_search, error = await manager.computed.async_client.get_text(url_search)
-            if html_search is None:
-                debug_info = f"网络请求错误: {error} "
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
+            url_search = self.base_url + "/result_published/?q=" + number.replace("-", "")
+            ctx.debug(f"搜索地址: {url_search} ")
+            html_search = await self._request_text(ctx, url_search, search=True)
             if "該当する作品はみつかりませんでした" in html_search:
-                debug_info = "搜索结果: 未匹配到番号！"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
+                raise CralwerException("搜索结果: 未匹配到番号！")
             html = etree.fromstring(html_search, etree.HTMLParser())
             real_url = html.xpath("//table[@class='resultList']/tr/td/a/@href")
             if not real_url:
-                debug_info = "搜索结果: 未匹配到番号！"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
+                raise CralwerException("搜索结果: 未匹配到番号！")
             else:
-                real_url = "https://xcity.jp" + real_url[0]
-
+                real_url = self.base_url + real_url[0]
         if real_url:
-            debug_info = f"番号地址: {real_url} "
-            LogBuffer.info().write(web_info + debug_info)
-            html_content, error = await manager.computed.async_client.get_text(real_url)
-            if html_content is None:
-                debug_info = f"网络请求错误: {error} "
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
+            ctx.debug(f"番号地址: {real_url} ")
+            html_content = await self._request_text(ctx, real_url)
             html_info = etree.fromstring(html_content, etree.HTMLParser())
-
             title = getTitle(html_info)  # 获取标题
             if not title:
-                debug_info = "数据获取失败: 未获取到title！"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
+                raise CralwerException("数据获取失败: 未获取到title！")
             web_number = getWebNumber(html_info, number)  # 获取番号，用来替换标题里的番号
             web_number = resolve_scraped_number(number, web_number)
             title = title.replace(f" {web_number}", "").strip()
             actor = getActor(html_info)  # 获取actor
-            actor_photo = getActorPhoto(actor)
             cover_url = getCover(html_info)  # 获取cover
             outline = getOutline(html_info)
             release = getRelease(html_info)
@@ -203,57 +171,28 @@ async def main(
             poster_url = getCoverSmall(html_info)
             score = ""
             series = getSeries(html_info)
-            try:
-                dic = {
-                    "number": web_number,
-                    "title": title,
-                    "originaltitle": title,
-                    "actor": actor,
-                    "outline": outline,
-                    "originalplot": outline,
-                    "tag": tag,
-                    "release": release,
-                    "year": year,
-                    "runtime": runtime,
-                    "score": score,
-                    "series": series,
-                    "director": director,
-                    "studio": studio,
-                    "publisher": publisher,
-                    "source": "xcity",
-                    "website": real_url,
-                    "actor_photo": actor_photo,
-                    "thumb": cover_url,
-                    "poster": poster_url,
-                    "extrafanart": extrafanart,
-                    "trailer": "",
-                    "image_download": image_download,
-                    "image_cut": image_cut,
-                    "mosaic": "有码",
-                    "wanted": "",
-                }
-
-                debug_info = "数据获取成功！"
-                LogBuffer.info().write(web_info + debug_info)
-
-            except Exception as e:
-                debug_info = f"数据生成出错: {str(e)}"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-
-    except Exception as e:
-        LogBuffer.error().write(str(e))
-        dic = {
-            "title": "",
-            "thumb": "",
-            "website": "",
-        }
-    dic = {website_name: {"zh_cn": dic, "zh_tw": dic, "jp": dic}}
-    LogBuffer.req().write(f"({round(time.time() - start_time)}s) ")
-    return dic
-
-
-if __name__ == "__main__":
-    print(
-        main("STVF010")
-    )  # print(main('MXGS563'))  # print(main('xc-1280'))  # print(main('xv-163'))  # print(main('sea-081'))  # print(main('IA-28'))  # print(main('xc-1298'))  # print(main('DMOW185'))  # print(main('EMOT007'))  # print(main('EMOT007', "https://xcity.jp/avod/detail/?id=147036"))
+            return CrawlerData(
+                number=web_number,
+                title=title,
+                originaltitle=title,
+                actors=split_values(actor),
+                outline=outline,
+                originalplot=outline,
+                tags=split_values(tag),
+                release=release,
+                year=year,
+                runtime=runtime,
+                score=score,
+                series=series,
+                directors=split_values(director),
+                studio=studio,
+                publisher=publisher,
+                external_id=real_url,
+                thumb=cover_url,
+                poster=poster_url,
+                extrafanart=extrafanart,
+                image_download=image_download,
+                image_cut=image_cut,
+                mosaic="有码",
+            )
+        raise CralwerException("未找到匹配的详情页")

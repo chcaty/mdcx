@@ -27,7 +27,7 @@ class GenericBaseCrawler[T: Context = Context](ABC):
 
     `Context` 是默认类型, 必要时可实现子类并通过泛型参数 T 指定.
 
-    由于爬取逻辑因网站而异, 在最极端情况下可以重写 `_run` 方法以完全自定义爬取流程.
+    由于爬取逻辑因网站而异, 可以重写 `_scrape` 处理多语言、POST 或 API 等自定义流程.
     """
 
     def __init__(self, client: "AsyncWebClient", base_url: str = "", browser: Browser | None = None):
@@ -40,7 +40,7 @@ class GenericBaseCrawler[T: Context = Context](ABC):
             browser (_type_, optional): 浏览器实例, 如果提供则某些请求可以改用浏览器进行处理.
         """
         self.async_client = client
-        self.base_url: str = base_url or self.base_url_()
+        self.base_url: str = base_url.rstrip("/") or self.base_url_()
         self.lock = Lock()
         self.browser = browser
         """此实例会被多个 Crawler 复用, 其生命周期由调用方负责管理. 但创建的 Context 由每个 Crawler 独立管理."""
@@ -71,7 +71,7 @@ class GenericBaseCrawler[T: Context = Context](ABC):
         """
         执行爬虫任务.
 
-        此方法负责初始化 `Context`, 处理异常, 记录调试信息等. 具体执行流程应在 `_run` 方法中实现.
+        此方法负责初始化 `Context`, 处理异常, 记录调试信息等. 具体执行流程应在 `_scrape` 方法中实现.
         """
         start_time = time.time()
         ctx = self.new_context(input)
@@ -91,7 +91,27 @@ class GenericBaseCrawler[T: Context = Context](ABC):
         """能从番号直接构造详情页的站点可跳过搜索。"""
         return None
 
-    async def _run(self, ctx: T):
+    async def _run(self, ctx: T) -> CrawlerResult:
+        data = await self._scrape(ctx)
+        if data is None:
+            raise CralwerException("获取详情页数据失败")
+        if isinstance(data.external_id, str) and data.external_id and not ctx.debug_info.detail_urls:
+            ctx.debug_info.detail_urls = [data.external_id]
+        data.source = self.site().value
+        return await self.post_process(ctx, data.to_result())
+
+    async def _request_text(self, ctx: T, url: str, *, search: bool = False, **options: Any) -> str:
+        """为自定义流程记录地址并保留请求失败的原因。"""
+        if search:
+            ctx.debug_info.search_urls = [*(ctx.debug_info.search_urls or []), url]
+        else:
+            ctx.debug_info.detail_urls = [*(ctx.debug_info.detail_urls or []), url]
+        html, error = await self.async_client.get_text(url, **options)
+        if html is None:
+            raise CralwerException(f"网络请求错误: {error}")
+        return html
+
+    async def _scrape(self, ctx: T) -> CrawlerData | None:
         direct_url = ctx.input.appoint_url or self._direct_url(ctx)
         if not direct_url:
             search_urls = await self._generate_search_url(ctx)
@@ -110,12 +130,7 @@ class GenericBaseCrawler[T: Context = Context](ABC):
             ctx.debug(f"直接访问详情页 URL: {direct_url}")
 
         ctx.debug_info.detail_urls = detail_urls
-        data = await self._detail(ctx, detail_urls)
-        if not data:
-            raise CralwerException("获取详情页数据失败")
-        data.source = self.site().value  # todo use Enum directly
-        data = data.to_result()
-        return await self.post_process(ctx, data)
+        return await self._detail(ctx, detail_urls)
 
     async def _search(self, ctx: T, search_urls: list[str]) -> list[str] | None:
         failures = []
@@ -152,7 +167,7 @@ class GenericBaseCrawler[T: Context = Context](ABC):
             if not scraped_data:
                 failures.append("未解析到详情数据")
                 continue
-            if not scraped_data.external_id:
+            if not isinstance(scraped_data.external_id, str) or not scraped_data.external_id:
                 scraped_data.external_id = detail_url
             return scraped_data
         if failures:
@@ -179,10 +194,9 @@ class GenericBaseCrawler[T: Context = Context](ABC):
         """
         raise NotImplementedError
 
-    @abstractmethod
     async def _parse_detail_page(self, ctx: T, html: Selector, detail_url: str) -> CrawlerData | None:
         """
-        解析详情页获取数据. 如果重写 `_detail` 则无须实现此方法.
+        解析详情页获取数据. 如果重写 `_detail` 或 `_scrape` 则无须实现此方法.
 
         Args:
             html (Selector): 包含详情页 HTML 的 parsel Selector 对象.

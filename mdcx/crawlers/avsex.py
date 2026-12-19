@@ -1,12 +1,9 @@
-#!/usr/bin/env python3
 import re
-import time
 
 from lxml import etree
 
 from ..config.enums import Website
-from ..config.manager import manager
-from ..models.log_buffer import LogBuffer
+from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
 
 
 def get_web_number(html, number):
@@ -27,15 +24,6 @@ def get_actor(html):
     actor_list = html.xpath('//dd[@class="flex gap-2 flex-wrap"]/a[contains(@href, "actor")]/text()')
     new_list = [each.strip() for each in actor_list]
     return ",".join(new_list)
-
-
-def get_actor_photo(actor):
-    actor = actor.split(",")
-    data = {}
-    for i in actor:
-        actor_photo = {i: ""}
-        data.update(actor_photo)
-    return data
 
 
 def get_outline(html):
@@ -147,76 +135,57 @@ def get_real_url(html, number):
         return ""
 
 
-async def main(
-    number,
-    appoint_url="",
-    **kwargs,
-):
-    start_time = time.time()
-    website_name = "avsex"
-    LogBuffer.req().write(f"-> {website_name}")
+class AvsexCrawler(BaseCrawler):
+    @classmethod
+    def site(cls) -> Website:
+        return Website.AVSEX
 
-    if not re.match(r"n\d{4}", number):
-        number = number.upper()
-    avsex_url = manager.config.get_site_url(Website.AVSEX, "https://gg5.co")
-    if appoint_url:
-        if "http" in appoint_url:
-            avsex_url = re.findall(r"(.*//[^/]*)\/", appoint_url)[0]
-        else:
-            avsex_url = "https://" + re.findall(r"([^/]*)\/", appoint_url)[0]
-    real_url = appoint_url
-    image_cut = "right"
-    mosaic = ""
-    url_search = ""
-    web_info = "\n       "
-    LogBuffer.info().write(" \n    🌐 avsex")
-    debug_info = ""
-    poster_url = ""
-    # real_url = 'https://paycalling.com/#/home/video/332642'
-    # real_url = 'https://9sex.tv/web/video?id=317900'
-    # real_url = 'https://gg5.co/cn/video/detail/359635'
+    @classmethod
+    def base_url_(cls) -> str:
+        return "https://gg5.co"
 
-    try:  # 捕获主动抛出的异常
+    async def _scrape(self, ctx: Context) -> CrawlerData:
+        number = ctx.input.number
+        appoint_url = ctx.input.appoint_url
+
+        if not re.match(r"n\d{4}", number):
+            number = number.upper()
+        avsex_url = self.base_url
+        if appoint_url:
+            if "http" in appoint_url:
+                avsex_url = re.findall(r"(.*//[^/]*)\/", appoint_url)[0]
+            else:
+                avsex_url = "https://" + re.findall(r"([^/]*)\/", appoint_url)[0]
+        real_url = appoint_url
+        image_cut = "right"
+        mosaic = ""
+        url_search = ""
+        poster_url = ""
+        # real_url = 'https://paycalling.com/#/home/video/332642'
+        # real_url = 'https://9sex.tv/web/video?id=317900'
+        # real_url = 'https://gg5.co/cn/video/detail/359635'
+
         if not real_url:
             # https://avsex.cc/web/search?page=1&keyWord=ssis
             # https://paycalling.com/tw/search?_type=films&query=CAWD-582
             # https://gg5.co/cn/search?type=films&query=CAWD-582
             # 获取结果后简繁之后会统一转换，这里优先繁体可能是更稳定些？
             url_search = f"{avsex_url}/tw/search?query={number.lower()}"
-            debug_info = f"搜索地址: {url_search} "
-            LogBuffer.info().write(web_info + debug_info)
-
-            # ========================================================================搜索番号
-            html_search, error = await manager.computed.async_client.get_text(url_search)
-            if html_search is None:
-                debug_info = f"网络请求错误: {error} "
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
+            ctx.debug(f"搜索地址: {url_search} ")
+            html_search = await self._request_text(ctx, url_search, search=True)
             html = etree.fromstring(html_search, etree.HTMLParser())
             real_url, poster_url = get_real_url(html, number)
             if not real_url:
-                debug_info = "搜索结果: 未匹配到番号！"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-
+                raise CralwerException("搜索结果: 未匹配到番号！")
         if real_url:
-            debug_info = f"番号地址: {real_url} "
-            LogBuffer.info().write(web_info + debug_info)
-
+            ctx.debug(f"番号地址: {real_url} ")
             # https://9sex.tv/#/home/video/332642
             # https://paycalling.com/web/video?id=340715
-            html_content, error = await manager.computed.async_client.get_text(real_url)
-            if html_content is None:
-                debug_info = f"网络请求错误: {error} "
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-
+            html_content = await self._request_text(ctx, real_url)
             html_info = etree.fromstring(html_content, etree.HTMLParser())
             title = get_title(html_info)
             if not title:
-                debug_info = "数据获取失败: 未获取到title！"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
+                raise CralwerException("数据获取失败: 未获取到title！")
             number = get_web_number(html_info, number)
             release = get_release(html_info)
             cover_url = get_cover(html_info)
@@ -230,69 +199,33 @@ async def main(
             trailer = ""
             outline = get_outline(html_info)
             actor = get_actor(html_info)
-            actor_photo = get_actor_photo(actor)
             tag = get_tag(html_info)
             year = get_year(release)
             extrafanart = get_extrafanart(html_info)
             mosaic = get_mosaic(html_info, studio)
-
-            try:
-                dic = {
-                    "number": number,
-                    "title": title,
-                    "originaltitle": title,
-                    "actor": actor,
-                    "outline": outline,
-                    "originalplot": outline,
-                    "tag": tag,
-                    "release": release.replace("N/A", ""),
-                    "year": year,
-                    "runtime": str(runtime).replace("N/A", ""),
-                    "score": str(score).replace("N/A", ""),
-                    "series": series.replace("N/A", ""),
-                    "director": director.replace("N/A", ""),
-                    "studio": studio.replace("N/A", ""),
-                    "publisher": publisher.replace("N/A", ""),
-                    "source": "avsex",
-                    "actor_photo": actor_photo,
-                    "thumb": cover_url,
-                    "poster": poster_url,
-                    "extrafanart": extrafanart,
-                    "trailer": trailer,
-                    "image_download": False,
-                    "image_cut": image_cut,
-                    "mosaic": mosaic,
-                    "website": re.sub(r"http[s]?://[^/]+", avsex_url, real_url),
-                    "wanted": "",
-                }
-                debug_info = "数据获取成功！"
-                LogBuffer.info().write(web_info + debug_info)
-
-            except Exception as e:
-                debug_info = f"数据生成出错: {str(e)}"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-
-    except Exception as e:
-        # print(traceback.format_exc())
-        LogBuffer.error().write(str(e))
-        dic = {
-            "title": "",
-            "thumb": "",
-            "website": "",
-        }
-    dic = {website_name: {"zh_cn": dic, "zh_tw": dic, "jp": dic}}
-    LogBuffer.req().write(f"({round(time.time() - start_time)}s) ")
-    return dic
-
-
-if __name__ == "__main__":
-    # print(main('ssni-871'))
-    # print(main('stko-003'))
-    # print(main('abw-123'))
-    # print(main('', 'https://9sex.tv/#/home/video/332642'))
-    # print(main('EVA-088'))
-    # print(main('SNIS-216'))
-    print(
-        main("CAWD-582")
-    )  # print(main('ALDN-107'))  # print(main('ten-024'))  # print(main('459ten-024'))  # print(main('IPX-729'))  # print(main('STARS-199'))    # 无结果  # print(main('SIVR-160'))  # print(main('', 'https://avsex.club/web/video?id=333778'))  # print(main('', 'avsex.club/web/video?id=333778'))  # print(main('ssni-700'))  # print(main('ssis-200'))  # print(main('heyzo-2026'))  # print(main('110219-001'))  # print(main('abw-157'))  # print(main('010520-001'))  # print(main('hbad-599', 'https://avsex.club/web/video?id=333777'))  # print(main('hbad-599', 'https://avsex.club/web/video?id=oo'))  # print(main('abs-141'))  # print(main('HYSD-00083'))  # print(main('IESP-660'))  # print(main('n1403'))  # print(main('GANA-1910'))  # print(main('heyzo-1031'))  # print(main_us('x-art.19.11.03'))  # print(main('032020-001'))  # print(main('S2M-055'))  # print(main('LUXU-1217'))  # print(main('1101132', ''))  # print(main('OFJE-318'))  # print(main('110119-001'))  # print(main('abs-001'))  # print(main('SSIS-090', ''))  # print(main('SSIS-090', ''))  # print(main('SNIS-016', ''))  # print(main('HYSD-00083', ''))  # print(main('IESP-660', ''))  # print(main('n1403', ''))  # print(main('GANA-1910', ''))  # print(main('heyzo-1031', ''))  # print(main_us('x-art.19.11.03'))  # print(main('032020-001', ''))  # print(main('S2M-055', ''))  # print(main('LUXU-1217', ''))  # print(main_us('x-art.19.11.03', ''))
+            return CrawlerData(
+                number=number,
+                title=title,
+                originaltitle=title,
+                actors=split_values(actor),
+                outline=outline,
+                originalplot=outline,
+                tags=split_values(tag),
+                release=release.replace("N/A", ""),
+                year=year,
+                runtime=str(runtime).replace("N/A", ""),
+                score=str(score).replace("N/A", ""),
+                series=series.replace("N/A", ""),
+                directors=split_values(director.replace("N/A", "")),
+                studio=studio.replace("N/A", ""),
+                publisher=publisher.replace("N/A", ""),
+                thumb=cover_url,
+                poster=poster_url,
+                extrafanart=extrafanart,
+                trailer=trailer,
+                image_download=False,
+                image_cut=image_cut,
+                mosaic=mosaic,
+                external_id=re.sub("http[s]?://[^/]+", avsex_url, real_url),
+            )
+        raise CralwerException("未找到匹配的详情页")

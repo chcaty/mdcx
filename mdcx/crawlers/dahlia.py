@@ -1,12 +1,9 @@
-#!/usr/bin/env python3
-
 import re
-import time
 
 from lxml import etree
 
-from ..config.manager import manager
-from ..models.log_buffer import LogBuffer
+from ..config.enums import Website
+from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
 
 
 def get_title(html):
@@ -19,15 +16,6 @@ def get_actor(html):
         '//div[@class="box_works01_list clearfix"]//span[text()="出演女優"]/following-sibling::p[1]/text()'
     )
     return ",".join(actor_result)
-
-
-def get_actor_photo(actor):
-    actor = actor.split(",")
-    data = {}
-    for i in actor:
-        actor_photo = {i: ""}
-        data.update(actor_photo)
-    return data
 
 
 def get_outline(html):
@@ -92,56 +80,48 @@ def get_trailer(html):  # 获取预览片
     return result[0] if result else ""
 
 
-async def main(
-    number,
-    appoint_url="",
-    **kwargs,
-):
-    # https://faleno.jp/top/works/fsdss564/
-    # https://dahlia-av.jp/works/dldss177/
-    start_time = time.time()
-    website_name = "dahlia"
-    LogBuffer.req().write(f"-> {website_name}")
-    real_url = appoint_url
-    title = ""
-    cover_url = ""
-    poster_url = ""
-    image_download = True
-    image_cut = "right"
-    web_info = "\n       "
-    debug_info = ""
-    number_lo = number.lower()
-    real_url_list = []
-    real_url_list = [real_url] if real_url else [f"https://dahlia-av.jp/works/{number_lo.replace('-', '')}/"]
+class DahliaCrawler(BaseCrawler):
+    @classmethod
+    def site(cls) -> Website:
+        return Website.DAHLIA
 
-    LogBuffer.info().write("\n    🌐 dahlia")
-    mosaic = "有码"
-    try:  # 捕获主动抛出的异常
+    @classmethod
+    def base_url_(cls) -> str:
+        return "https://dahlia-av.jp"
+
+    async def _scrape(self, ctx: Context) -> CrawlerData:
+        number = ctx.input.number
+        appoint_url = ctx.input.appoint_url
+        real_url = appoint_url
+        title = ""
+        cover_url = ""
+        poster_url = ""
+        image_download = True
+        image_cut = "right"
+        number_lo = number.lower()
+        real_url_list = []
+        real_url_list = [real_url] if real_url else [f"{self.base_url}/works/{number_lo.replace('-', '')}/"]
+
+        mosaic = "有码"
         for real_url in real_url_list:
             debug_info = f"番号地址: {real_url} "
-            LogBuffer.info().write(web_info + debug_info)
-
-            html_info, error = await manager.computed.async_client.get_text(real_url)
+            ctx.debug(debug_info)
+            html_info, error = await self.async_client.get_text(real_url)
             if html_info is None:
                 debug_info = f"请求错误: {error} "
-                LogBuffer.info().write(web_info + debug_info)
+                ctx.debug(debug_info)
                 continue
-
             html_detail = etree.fromstring(html_info, etree.HTMLParser())
-
-            # ========================================================================收集信息
             title = get_title(html_detail)
             if not title:
                 debug_info = "数据获取失败: 番号标题不存在！"
-                LogBuffer.info().write(web_info + debug_info)
+                ctx.debug(debug_info)
                 continue
             break
         else:
-            raise Exception(debug_info)
-
+            raise CralwerException(debug_info)
         actor = get_actor(html_detail)  # 获取actor
-        actor_photo = get_actor_photo(actor)
-        for each in actor_photo:
+        for each in split_values(actor):
             title = title.replace(" " + each, "")
         cover_url = get_cover(html_detail)  # 获取cover
         poster_url = (
@@ -160,57 +140,28 @@ async def main(
         extrafanart = get_extrafanart(html_detail)
         trailer = get_trailer(html_detail)
         website = real_url
-        try:
-            dic = {
-                "number": number,
-                "title": title,
-                "originaltitle": title,
-                "actor": actor,
-                "outline": outline,
-                "originalplot": outline,
-                "tag": tag,
-                "release": release,
-                "year": year,
-                "runtime": runtime,
-                "score": score,
-                "series": series,
-                "director": director,
-                "studio": studio,
-                "publisher": publisher,
-                "source": "dahlia",
-                "actor_photo": actor_photo,
-                "thumb": cover_url,
-                "poster": poster_url,
-                "extrafanart": extrafanart,
-                "trailer": trailer,
-                "image_download": image_download,
-                "image_cut": image_cut,
-                "mosaic": mosaic,
-                "website": website,
-                "wanted": "",
-            }
-            debug_info = "数据获取成功！"
-            LogBuffer.info().write(web_info + debug_info)
-
-        except Exception as e:
-            debug_info = f"数据生成出错: {str(e)}"
-            LogBuffer.info().write(web_info + debug_info)
-            raise Exception(debug_info)
-
-    except Exception as e:
-        # print(traceback.format_exc())
-        LogBuffer.error().write(str(e))
-        dic = {
-            "title": "",
-            "thumb": "",
-            "website": "",
-        }
-    dic = {website_name: {"zh_cn": dic, "zh_tw": dic, "jp": dic}}
-    LogBuffer.req().write(f"({round(time.time() - start_time)}s) ")
-    return dic
-
-
-if __name__ == "__main__":
-    # yapf: disable
-    # print(main('dhla-009'))
-    print(main('dldss-177'))
+        return CrawlerData(
+            number=number,
+            title=title,
+            originaltitle=title,
+            actors=split_values(actor),
+            outline=outline,
+            originalplot=outline,
+            tags=split_values(tag),
+            release=release,
+            year=year,
+            runtime=runtime,
+            score=score,
+            series=series,
+            directors=split_values(director),
+            studio=studio,
+            publisher=publisher,
+            thumb=cover_url,
+            poster=poster_url,
+            extrafanart=extrafanart,
+            trailer=trailer,
+            image_download=image_download,
+            image_cut=image_cut,
+            mosaic=mosaic,
+            external_id=website,
+        )

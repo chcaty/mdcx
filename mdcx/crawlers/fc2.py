@@ -1,12 +1,10 @@
-#!/usr/bin/env python3
 import re
-import time
 
 from lxml import etree
 
-from ..config.enums import FieldRule
+from ..config.enums import FieldRule, Website
 from ..config.manager import manager
-from ..models.log_buffer import LogBuffer
+from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
 
 
 def getTitle(html):  # 获取标题
@@ -61,53 +59,39 @@ def getMosaic(tag, title):  # 获取马赛克
     return result
 
 
-async def main(
-    number,
-    appoint_url="",
-    **kwargs,
-):
-    start_time = time.time()
-    website_name = "fc2"
-    LogBuffer.req().write(f"-> {website_name}")
-    real_url = appoint_url
-    title = ""
-    cover_url = ""
-    poster_url = ""
-    image_download = False
-    image_cut = "center"
-    number = number.upper().replace("FC2PPV", "").replace("FC2-PPV-", "").replace("FC2-", "").replace("-", "").strip()
-    dic = {}
-    web_info = "\n       "
-    LogBuffer.info().write(" \n    🌐 fc2")
-    debug_info = ""
+class Fc2Crawler(BaseCrawler):
+    @classmethod
+    def site(cls) -> Website:
+        return Website.FC2
 
-    try:  # 捕获主动抛出的异常
+    @classmethod
+    def base_url_(cls) -> str:
+        return "https://adult.contents.fc2.com"
+
+    async def _scrape(self, ctx: Context) -> CrawlerData:
+        number = ctx.input.number
+        appoint_url = ctx.input.appoint_url
+        real_url = appoint_url
+        title = ""
+        cover_url = ""
+        poster_url = ""
+        image_download = False
+        image_cut = "center"
+        number = (
+            number.upper().replace("FC2PPV", "").replace("FC2-PPV-", "").replace("FC2-", "").replace("-", "").strip()
+        )
+
         if not real_url:
-            real_url = f"https://adult.contents.fc2.com/article/{number}/"
-
-        debug_info = f"番号地址: {real_url}"
-        LogBuffer.info().write(web_info + debug_info)
-
-        # ========================================================================番号详情页
-        html_content, error = await manager.computed.async_client.get_text(real_url)
-        if html_content is None:
-            debug_info = f"网络请求错误: {error}"
-            LogBuffer.info().write(web_info + debug_info)
-            raise Exception(debug_info)
+            real_url = f"{self.base_url}/article/{number}/"
+        ctx.debug(f"番号地址: {real_url}")
+        html_content = await self._request_text(ctx, real_url)
         html_info = etree.fromstring(html_content, etree.HTMLParser())
-
         title = getTitle(html_info)  # 获取标题
-        if "お探しの商品が見つかりません" in title:
-            debug_info = "搜索结果: 未匹配到番号！"
-            LogBuffer.info().write(web_info + debug_info)
-            raise Exception(debug_info)
-
+        if not title or "お探しの商品が見つかりません" in title:
+            raise CralwerException("搜索结果: 未匹配到番号！")
         cover_url, extrafanart = getCover(html_info)  # 获取cover,extrafanart
         if "http" not in cover_url:
-            debug_info = "数据获取失败: 未获取到cover！"
-            LogBuffer.info().write(web_info + debug_info)
-            raise Exception(debug_info)
-
+            raise CralwerException("数据获取失败: 未获取到cover！")
         poster_url = getCoverSmall(html_info)
         outline = getOutline(html_info)
         tag = getTag(html_info)
@@ -116,57 +100,24 @@ async def main(
         mosaic = getMosaic(tag, title)
         tag = tag.replace("無修正,", "").replace("無修正", "").strip(",")
         actor = studio if FieldRule.FC2_SELLER in manager.config.fields_rule else ""
-
-        try:
-            dic = {
-                "number": "FC2-" + str(number),
-                "title": title,
-                "originaltitle": title,
-                "actor": actor,
-                "outline": outline,
-                "originalplot": outline,
-                "tag": tag,
-                "release": release,
-                "year": release[:4],
-                "runtime": "",
-                "score": "",
-                "series": "FC2系列",
-                "director": "",
-                "studio": studio,
-                "publisher": studio,
-                "source": "fc2",
-                "website": real_url,
-                "actor_photo": {actor: ""},
-                "thumb": cover_url,
-                "poster": poster_url,
-                "extrafanart": extrafanart,
-                "trailer": "",
-                "image_download": image_download,
-                "image_cut": image_cut,
-                "mosaic": mosaic,
-                "wanted": "",
-            }
-            debug_info = "数据获取成功！"
-            LogBuffer.info().write(web_info + debug_info)
-
-        except Exception as e:
-            debug_info = f"数据生成出错: {str(e)}"
-            LogBuffer.info().write(web_info + debug_info)
-            raise Exception(debug_info)
-
-    except Exception as e:
-        LogBuffer.error().write(str(e))
-        dic = {
-            "title": "",
-            "thumb": "",
-            "website": "",
-        }
-    dic = {website_name: {"zh_cn": dic, "zh_tw": dic, "jp": dic}}
-    LogBuffer.req().write(f"({round(time.time() - start_time)}s) ")
-    return dic
-
-
-if __name__ == "__main__":
-    # yapf: disable
-    print(main('1723984',
-               ''))  # 有码  # print(main('1924776', ''))  # print(main('1860858', ''))  # print(main('1599412', ''))    # fc2hub有，fc2/fc2club没有  # print(main('1131214', ''))    # fc2club有，fc2/fc2hub没有  # print(main('1837553', ''))  # 无码  # print(main('1613618', ''))  # print(main('1837553', ''))  # print(main('1837589', ""))  # print(main('1760182', ''))  # print(main('1251689', ''))  # print(main('674239', ""))  # print(main('674239', "))
+        return CrawlerData(
+            number="FC2-" + str(number),
+            title=title,
+            originaltitle=title,
+            actors=split_values(actor),
+            outline=outline,
+            originalplot=outline,
+            tags=split_values(tag),
+            release=release,
+            year=release[:4],
+            series="FC2系列",
+            studio=studio,
+            publisher=studio,
+            external_id=real_url,
+            thumb=cover_url,
+            poster=poster_url,
+            extrafanart=extrafanart,
+            image_download=image_download,
+            image_cut=image_cut,
+            mosaic=mosaic,
+        )

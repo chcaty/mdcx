@@ -6,6 +6,14 @@ from mdcx.models.types import CrawlerDebugInfo, CrawlerInput, CrawlerResult
 from mdcx.utils.dataclass import update_valid
 
 
+def split_values(value: str | list[str] | None) -> list[str]:
+    """将站点的逗号分隔字段或列表规范化，保留原有顺序。"""
+    if not value:
+        return []
+    values = value.split(",") if isinstance(value, str) else value
+    return [item.strip() for item in values if item and item.strip()]
+
+
 class XPath(str): ...
 
 

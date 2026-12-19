@@ -1,10 +1,8 @@
-#!/usr/bin/env python3
-import time
-
 from lxml import etree
 
+from ..config.enums import Website
 from ..config.manager import manager
-from ..models.log_buffer import LogBuffer
+from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
 
 
 def get_title(html):  # 获取标题
@@ -53,50 +51,41 @@ def get_video_time(html):  # 获取视频时长
     return video_size_nodes[0] if video_size_nodes else ""
 
 
-async def main(
-    number,
-    appoint_url="",
-    **kwargs,
-):
-    """
-    主函数，获取FC2视频信息
-    :param number: 番号
-    :param appoint_url: 指定的URL
-    :param language: 语言
-    :return: JSON格式的影片信息
-    """
-    start_time = time.time()
-    website_name = "fc2ppvdb"
-    LogBuffer.req().write(f"-> {website_name}")
-    real_url = appoint_url
-    number = number.upper().replace("FC2PPV", "").replace("FC2-PPV-", "").replace("FC2-", "").replace("-", "").strip()
-    dic = {}
-    web_info = "\n       "
+class Fc2ppvdbCrawler(BaseCrawler):
+    @classmethod
+    def site(cls) -> Website:
+        return Website.FC2PPVDB
 
-    try:
+    @classmethod
+    def base_url_(cls) -> str:
+        return "https://fc2ppvdb.com"
+
+    async def _scrape(self, ctx: Context) -> CrawlerData:
+        number = ctx.input.number
+        appoint_url = ctx.input.appoint_url
+        """
+        主函数，获取FC2视频信息
+        :param number: 番号
+        :param appoint_url: 指定的URL
+        :param language: 语言
+        :return: JSON格式的影片信息
+        """
+        real_url = appoint_url
+        number = (
+            number.upper().replace("FC2PPV", "").replace("FC2-PPV-", "").replace("FC2-", "").replace("-", "").strip()
+        )
+
         if not real_url:
-            url_search = f"https://fc2ppvdb.com/articles/{number}"
-
-        debug_info = f"番号地址: {real_url}"
-        LogBuffer.info().write(web_info + debug_info)
-        # ========================================================================番号详情页
-        html_content, error = await manager.computed.async_client.get_text(url_search)
-        if html_content is None:
-            debug_info = f"网络请求错误: {error}"
-            LogBuffer.info().write(web_info + debug_info)
-            raise Exception(debug_info)
+            url_search = f"{self.base_url}/articles/{number}"
+        ctx.debug(f"番号地址: {real_url}")
+        html_content = await self._request_text(ctx, url_search, search=True)
         html_info = etree.fromstring(html_content, etree.HTMLParser())
-
         title = get_title(html_info)
         if not title:
-            debug_info = "数据获取失败: 未获取到title！"
-            LogBuffer.info().write(web_info + debug_info)
-            raise Exception(debug_info)
+            raise CralwerException("数据获取失败: 未获取到title！")
         cover_url = get_cover(html_info, number)
         if "http" not in cover_url:
-            debug_info = "数据获取失败: 未获取到cover！"
-            LogBuffer.info().write(web_info + debug_info)
-            raise Exception(debug_info)
+            raise CralwerException("数据获取失败: 未获取到cover！")
         release_date = get_release_date(html_info)
         year = release_date[:4] if release_date else ""
         actor = get_actors(html_info)
@@ -108,55 +97,23 @@ async def main(
         tag = tag.replace("無修正,", "").replace("無修正", "").strip(",")
         if "fc2_seller" in manager.config.fields_rule:
             actor = studio
-
-        try:
-            dic = {
-                "number": "FC2-" + str(number),
-                "title": title,
-                "originaltitle": title,
-                "outline": "",
-                "actor": actor,
-                "originalplot": "",
-                "tag": tag,
-                "release": release_date,
-                "year": year,
-                "runtime": video_time,
-                "score": "",
-                "series": "FC2系列",
-                "director": "",
-                "studio": studio,
-                "publisher": studio,
-                "source": "fc2",
-                "website": real_url,
-                "actor_photo": {actor: ""},
-                "thumb": cover_url,
-                "poster": cover_url,
-                "extrafanart": [],
-                "trailer": video_url,
-                "image_download": False,
-                "image_cut": "center",
-                "mosaic": "无码" if video_type == "無碼" else "有码",
-                "wanted": "",
-            }
-            debug_info = "数据获取成功！"
-            LogBuffer.info().write(web_info + debug_info)
-        except Exception as e:
-            debug_info = f"数据生成出错: {str(e)}"
-            LogBuffer.info().write(web_info + debug_info)
-            raise Exception(debug_info)
-
-    except Exception as e:
-        # print(traceback.format_exc())
-        LogBuffer.error().write(str(e))
-        dic = {
-            "title": "",
-            "thumb": "",
-            "website": "",
-        }
-    dic = {website_name: {"zh_cn": dic, "zh_tw": dic, "jp": dic}}
-    LogBuffer.req().write(f"({round(time.time() - start_time)}s) ")
-    return dic
-
-
-if __name__ == "__main__":
-    print(main("FC2-3259498"))
+        return CrawlerData(
+            number="FC2-" + str(number),
+            title=title,
+            originaltitle=title,
+            actors=split_values(actor),
+            tags=split_values(tag),
+            release=release_date,
+            year=year,
+            runtime=video_time,
+            series="FC2系列",
+            studio=studio,
+            publisher=studio,
+            external_id=real_url,
+            thumb=cover_url,
+            poster=cover_url,
+            trailer=video_url,
+            image_download=False,
+            image_cut="center",
+            mosaic="无码" if video_type == "無碼" else "有码",
+        )
