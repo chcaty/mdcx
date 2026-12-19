@@ -63,22 +63,12 @@ class Fc2ppvdbCrawler(BaseCrawler):
     async def _scrape(self, ctx: Context) -> CrawlerData:
         number = ctx.input.number
         appoint_url = ctx.input.appoint_url
-        """
-        主函数，获取FC2视频信息
-        :param number: 番号
-        :param appoint_url: 指定的URL
-        :param language: 语言
-        :return: JSON格式的影片信息
-        """
-        real_url = appoint_url
         number = (
             number.upper().replace("FC2PPV", "").replace("FC2-PPV-", "").replace("FC2-", "").replace("-", "").strip()
         )
 
-        if not real_url:
-            url_search = f"{self.base_url}/articles/{number}"
-        ctx.debug(f"番号地址: {real_url}")
-        html_content = await self._request_text(ctx, url_search, search=True)
+        real_url = appoint_url or f"{self.base_url}/articles/{number}"
+        html_content = await self._request_text(ctx, real_url)
         html_info = etree.fromstring(html_content, etree.HTMLParser())
         title = get_title(html_info)
         if not title:

@@ -1,21 +1,10 @@
-#!/usr/bin/env python3
 import re
-import time
 
 from lxml import etree
 
 from ..base.web import get_avsox_domain
-from ..config.manager import manager
-from ..models.log_buffer import LogBuffer
-
-
-def get_actor_photo(actor):
-    actor = actor.split(",")
-    data = {}
-    for i in actor:
-        actor_photo = {i: ""}
-        data.update(actor_photo)
-    return data
+from ..config.enums import Website
+from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
 
 
 def get_actor(html):
@@ -91,62 +80,47 @@ def get_real_url(number, html):
     return page_url, i
 
 
-async def main(
-    number,
-    appoint_url="",
-    **kwargs,
-):
-    start_time = time.time()
-    website_name = "avsox"
-    LogBuffer.req().write(f"-> {website_name}")
-    real_url = appoint_url
-    title = ""
-    cover_url = ""
-    poster_url = ""
-    image_download = False
-    image_cut = "center"
-    dic = {}
-    web_info = "\n       "
-    LogBuffer.info().write(" \n    🌐 avsox")
-    debug_info = ""
+class AvsoxCrawler(BaseCrawler):
+    @classmethod
+    def site(cls) -> Website:
+        return Website.AVSOX
 
-    try:
+    @classmethod
+    def base_url_(cls) -> str:
+        return "https://avsox.click"
+
+    async def _scrape(self, ctx: Context) -> CrawlerData:
+        number = ctx.input.number
+        appoint_url = ctx.input.appoint_url
+        real_url = appoint_url
+        title = ""
+        cover_url = ""
+        poster_url = ""
+        image_download = False
+        image_cut = "center"
+
         if not real_url:
-            avsox_url = await get_avsox_domain()
+            avsox_url = (
+                self.base_url if self.base_url != self.base_url_() else await get_avsox_domain(client=self.async_client)
+            )
             url_search = f"{avsox_url}/cn/search/{number}"
-            debug_info = f"搜索地址: {url_search} "
-            LogBuffer.info().write(web_info + debug_info)
-            response, error = await manager.computed.async_client.get_text(url_search)
-            if response is None:
-                debug_info = f"网络请求错误: {error}"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
+            ctx.debug(f"搜索地址: {url_search} ")
+            response = await self._request_text(ctx, url_search, search=True)
             html_search = etree.fromstring(response, etree.HTMLParser())
             real_url, count = get_real_url(number, html_search)
             if not real_url:
-                debug_info = "搜索结果: 未匹配到番号！"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
+                raise CralwerException("搜索结果: 未匹配到番号！")
             poster_url = get_poster(html_search, count)
             if poster_url:
                 image_download = True
-
-        debug_info = f"番号地址: {real_url} "
-        LogBuffer.info().write(web_info + debug_info)
-        htmlcode, error = await manager.computed.async_client.get_text(real_url)
-        if htmlcode is None:
-            debug_info = f"网络请求错误: {error}"
-            LogBuffer.info().write(web_info + debug_info)
-            raise Exception(debug_info)
+        ctx.debug(f"番号地址: {real_url} ")
+        htmlcode = await self._request_text(ctx, real_url)
         html = etree.fromstring(htmlcode, etree.HTMLParser())
         actor = get_actor(html)
-        actor_photo = get_actor_photo(actor)
         web_number = get_web_number(html)
         title = get_title(html).replace(web_number + " ", "").strip()
         if not title:
-            debug_info = "数据获取失败: 未获取到title！"
-            LogBuffer.info().write(web_info + debug_info)
-            raise Exception(debug_info)
+            raise CralwerException("数据获取失败: 未获取到title！")
         cover_url = get_cover(html)
         tag = get_tag(html)
         release = get_release(html)
@@ -154,60 +128,22 @@ async def main(
         runtime = get_runtime(html)
         series = get_series(html)
         studio = get_studio(html)
-        try:
-            dic = {
-                "number": number,
-                "title": title,
-                "originaltitle": title,
-                "actor": actor,
-                "actor_photo": actor_photo,
-                "outline": "",
-                "originalplot": "",
-                "tag": tag,
-                "release": release,
-                "year": year,
-                "runtime": runtime,
-                "score": "",
-                "series": series,
-                "director": "",
-                "studio": studio,
-                "publisher": studio,
-                "source": "avsox",
-                "website": real_url,
-                "thumb": cover_url,
-                "poster": poster_url,
-                "extrafanart": [],
-                "trailer": "",
-                "image_download": image_download,
-                "image_cut": image_cut,
-                "mosaic": "无码",
-                "wanted": "",
-            }
-            debug_info = "数据获取成功！"
-            LogBuffer.info().write(web_info + debug_info)
-
-        except Exception as e:
-            debug_info = f"数据生成出错: {str(e)}"
-            LogBuffer.info().write(web_info + debug_info)
-            raise Exception(debug_info)
-
-    except Exception as e:
-        # cf.add_log(traceback.format_exc())
-        LogBuffer.error().write(str(e))
-        dic = {
-            "title": "",
-            "thumb": "",
-            "website": "",
-        }
-    dic = {website_name: {"zh_cn": dic, "zh_tw": dic, "jp": dic}}
-    LogBuffer.req().write(f"({round(time.time() - start_time)}s) ")
-    return dic
-
-
-if __name__ == "__main__":
-    # print(main('051119-917'))
-    # print(main('EDVR-063 '))
-    # print(main('032620_001'))
-    print(
-        main("FC2-2101993")
-    )  # print(main('032620_001', 'https://avsox.click/cn/movie/cb8d28437cff4e90'))  # print(main('', 'https://avsox.click/cn/movie/0b4e42a270b9871b'))
+        return CrawlerData(
+            number=number,
+            title=title,
+            originaltitle=title,
+            actors=split_values(actor),
+            tags=split_values(tag),
+            release=release,
+            year=year,
+            runtime=runtime,
+            series=series,
+            studio=studio,
+            publisher=studio,
+            external_id=real_url,
+            thumb=cover_url,
+            poster=poster_url,
+            image_download=image_download,
+            image_cut=image_cut,
+            mosaic="无码",
+        )

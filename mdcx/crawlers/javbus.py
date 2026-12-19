@@ -1,19 +1,15 @@
-#!/usr/bin/env python3
 import asyncio
 import re
-import time
 from urllib.parse import unquote, urljoin, urlsplit
 
 from lxml import etree
 
 from ..config.enums import Website
 from ..config.manager import manager
-from ..models.log_buffer import LogBuffer
 from ..number import numbers_match, split_number
+from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
 
 _JAVBUS_REQUEST_INTERVAL = 0.5
-_javbus_request_lock = asyncio.Lock()
-_javbus_next_request = 0.0
 _CODE_REWRITES = {
     "GANA": "200GANA",
     "MIUM": "300MIUM",
@@ -38,17 +34,6 @@ def restore_lookup_number(value: str, rewrite: tuple[str, str] | None) -> str:
     if value.upper().startswith(request_prefix):
         return input_prefix + value[len(request_prefix) :]
     return value
-
-
-async def get_text_rate_limited(url: str, headers: dict[str, str]):
-    global _javbus_next_request
-    async with _javbus_request_lock:
-        loop = asyncio.get_running_loop()
-        wait = _javbus_next_request - loop.time()
-        if wait > 0:
-            await asyncio.sleep(wait)
-        _javbus_next_request = loop.time() + _JAVBUS_REQUEST_INTERVAL
-    return await manager.computed.async_client.get_text(url, headers=headers)
 
 
 def get_title(html):
@@ -112,7 +97,7 @@ def getActorPhoto(html, url):
             photo = (image[0].get("src") or "").strip()
         else:
             photo = ""
-        if name and name not in data:
+        if name and not data.get(name):
             data[name] = urljoin(url + "/", photo) if photo else ""
     return data
 
@@ -210,79 +195,85 @@ def getTag(html):  # 获取标签
     return ",".join(tags)
 
 
-async def get_real_url(number, url_type, javbus_url, headers):  # 获取详情页链接
-    if url_type == "us":  # 欧美
-        url_search = "https://www.javbus.hair/search/" + number
-    elif url_type == "censored":  # 有码
-        url_search = javbus_url + "/search/" + number + "&type=&parent=ce"
-    else:  # 无码
-        url_search = javbus_url + "/uncensored/search/" + number + "&type=0&parent=uc"
+class JavBusCrawler(BaseCrawler):
+    _next_request = 0.0
 
-    debug_info = f"搜索地址: {url_search} "
-    LogBuffer.info().write(debug_info)
-    # ========================================================================搜索番号
-    html_search, error = await get_text_rate_limited(url_search, headers)
-    # 判断是否需要登录
-    if html_search is None:
-        debug_info = f"网络请求错误: {error} "
-        LogBuffer.info().write(debug_info)
-        raise Exception(debug_info)
-    if "lostpasswd" in html_search:
-        raise Exception("Cookie 无效！请重新填写 Cookie 或更新节点！")
+    @classmethod
+    def site(cls) -> Website:
+        return Website.JAVBUS
 
-    html = etree.fromstring(html_search, etree.HTMLParser())
-    url_list = html.xpath('//a[contains(concat(" ", normalize-space(@class), " "), " movie-box ")]/@href')
-    for each in url_list:
-        code = unquote(urlsplit(each).path.rstrip("/").rsplit("/", 1)[-1])
-        if numbers_match(number, code) or numbers_match(number, code.partition("_")[0]):
-            debug_info = f"番号地址: {each} "
-            LogBuffer.info().write(debug_info)
-            return urljoin(url_search, each)
-    debug_info = "搜索结果: 未匹配到番号！"
-    LogBuffer.info().write(debug_info)
-    raise Exception(debug_info)
+    @classmethod
+    def base_url_(cls) -> str:
+        return "https://www.javbus.com"
 
+    async def get_text_rate_limited(self, ctx: Context, url: str, headers: dict[str, str]):
+        async with self.lock:
+            loop = asyncio.get_running_loop()
+            wait = self._next_request - loop.time()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._next_request = loop.time() + _JAVBUS_REQUEST_INTERVAL
+        if url not in (ctx.debug_info.search_urls or []):
+            ctx.debug_info.detail_urls = [*(ctx.debug_info.detail_urls or []), url]
+        return await self.async_client.get_text(url, headers=headers)
 
-async def main(
-    number,
-    appoint_url="",
-    mosaic="",
-    **kwargs,
-):
-    start_time = time.time()
-    website_name = "javbus"
-    LogBuffer.req().write(f"-> {website_name}")
-    real_url = appoint_url
-    javbus_url = manager.config.get_site_url(Website.JAVBUS, "https://www.javbus.com")
-    configured_cookie = manager.config.javbus.strip("; ")
-    cookie = "; ".join(part for part in ("age=verified", "existmag=mag", configured_cookie) if part)
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-        ),
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        "Accept-Language": "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7,ja;q=0.6",
-        "Referer": javbus_url + "/",
-        "Cookie": cookie,
-    }
-    requested_number, number_rewrite = rewrite_lookup_number(number)
+    async def get_real_url(self, ctx: Context, number, url_type, javbus_url, headers):  # 获取详情页链接
+        if url_type == "us":  # 欧美
+            url_search = "https://www.javbus.hair/search/" + number
+        elif url_type == "censored":  # 有码
+            url_search = javbus_url + "/search/" + number + "&type=&parent=ce"
+        else:  # 无码
+            url_search = javbus_url + "/uncensored/search/" + number + "&type=0&parent=uc"
 
-    title = ""
-    cover_url = ""
-    poster_url = ""
-    image_download = False
-    image_cut = "right"
-    dic = {}
-    debug_info = ""
-    LogBuffer.info().write(" \n    🌐 javbus")
+        ctx.debug_info.search_urls = [*(ctx.debug_info.search_urls or []), url_search]
+        ctx.debug(f"搜索地址: {url_search} ")
+        html_search, error = await self.get_text_rate_limited(ctx, url_search, headers)
+        # 判断是否需要登录
+        if html_search is None:
+            raise CralwerException(f"网络请求错误: {error} ")
+        if "lostpasswd" in html_search:
+            raise CralwerException("Cookie 无效！请重新填写 Cookie 或更新节点！")
 
-    try:
+        html = etree.fromstring(html_search, etree.HTMLParser())
+        url_list = html.xpath('//a[contains(concat(" ", normalize-space(@class), " "), " movie-box ")]/@href')
+        for each in url_list:
+            code = unquote(urlsplit(each).path.rstrip("/").rsplit("/", 1)[-1])
+            if numbers_match(number, code) or numbers_match(number, code.partition("_")[0]):
+                ctx.debug(f"番号地址: {each} ")
+                return urljoin(url_search, each)
+        raise CralwerException("搜索结果: 未匹配到番号！")
+
+    async def _scrape(self, ctx: Context) -> CrawlerData:
+        number = ctx.input.number
+        appoint_url = ctx.input.appoint_url
+        mosaic = ctx.input.mosaic
+        real_url = appoint_url
+        javbus_url = self.base_url
+        configured_cookie = manager.config.javbus.strip("; ")
+        cookie = "; ".join(part for part in ("age=verified", "existmag=mag", configured_cookie) if part)
+        headers = {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+            ),
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+            "Accept-Language": "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7,ja;q=0.6",
+            "Referer": javbus_url + "/",
+            "Cookie": cookie,
+        }
+        requested_number, number_rewrite = rewrite_lookup_number(number)
+
+        title = ""
+        cover_url = ""
+        poster_url = ""
+        image_download = False
+        image_cut = "right"
+
         if not real_url:
             # 欧美去搜索，其他尝试直接拼接地址，没有结果时再搜索
             if "." in requested_number or re.search(r"[-_]\d{2}[-_]\d{2}[-_]\d{2}", requested_number):  # 欧美影片
                 requested_number = requested_number.replace("-", ".").replace("_", ".")
-                real_url = await get_real_url(requested_number, "us", javbus_url, headers)
+                real_url = await self.get_real_url(ctx, requested_number, "us", javbus_url, headers)
             else:
                 real_url = javbus_url + "/" + requested_number
                 if requested_number.upper().startswith(("CWP", "LAF")):
@@ -290,48 +281,31 @@ async def main(
                     if len(temp_number) >= 2 and temp_number[-2] == "-":
                         temp_number = temp_number.replace("-", "-0")
                     real_url = javbus_url + "/" + temp_number
-
-        debug_info = f"番号地址: {real_url} "
-        LogBuffer.info().write(debug_info)
-        htmlcode, error = await get_text_rate_limited(real_url, headers)
-
+        ctx.debug(f"番号地址: {real_url} ")
+        htmlcode, error = await self.get_text_rate_limited(ctx, real_url, headers)
         if htmlcode is not None and "lostpasswd" in htmlcode:
-            raise Exception("Cookie 无效！请重新填写 Cookie 或更新节点！")
-
+            raise CralwerException("Cookie 无效！请重新填写 Cookie 或更新节点！")
         if htmlcode is None:
             # 有404时尝试再次搜索 DV-1175
             if "404" not in error:
-                debug_info = f"番号地址:{real_url} \n       网络请求错误: {error} "
-                LogBuffer.info().write(debug_info)
-                raise Exception(debug_info)
-
+                raise CralwerException(f"番号地址:{real_url} \n       网络请求错误: {error} ")
             # 欧美的不再搜索
             if "." in requested_number:
-                debug_info = "未匹配到番号！"
-                LogBuffer.info().write(debug_info)
-                raise Exception(debug_info)
-
+                raise CralwerException("未匹配到番号！")
             # 无码搜索结果
             elif mosaic == "无码" or mosaic == "無碼":
-                real_url = await get_real_url(requested_number, "uncensored", javbus_url, headers)
-
+                real_url = await self.get_real_url(ctx, requested_number, "uncensored", javbus_url, headers)
             # 有码搜索结果
             else:
-                real_url = await get_real_url(requested_number, "censored", javbus_url, headers)
-
-            htmlcode, error = await get_text_rate_limited(real_url, headers)
+                real_url = await self.get_real_url(ctx, requested_number, "censored", javbus_url, headers)
+            htmlcode, error = await self.get_text_rate_limited(ctx, real_url, headers)
             if htmlcode is None:
-                debug_info = "未匹配到番号！"
-                LogBuffer.info().write(debug_info)
-                raise Exception(debug_info)
-
+                raise CralwerException("未匹配到番号！")
         # 获取详情页内容
         html_info = etree.fromstring(htmlcode, etree.HTMLParser())
         title = get_title(html_info)
         if not title:
-            debug_info = "数据获取失败: 未获取到title"
-            LogBuffer.info().write(debug_info)
-            raise Exception(debug_info)
+            raise CralwerException("数据获取失败: 未获取到title")
         web_number = getWebNumber(html_info, "")
         if not web_number and not html_info.xpath('//div[contains(@class, "movie")]//a[contains(@class, "bigImage")]'):
             raise ValueError("JavBus 返回的页面缺少影片详情，未获取到识别码")
@@ -370,54 +344,25 @@ async def main(
             image_download = True
             if extrafanart:
                 poster_url = extrafanart[0]
-        try:
-            dic = {
-                "number": number,
-                "title": title,
-                "originaltitle": title,
-                "actor": actor,
-                "outline": "",
-                "originalplot": "",
-                "tag": tag,
-                "release": release,
-                "year": year,
-                "runtime": runtime,
-                "score": "",
-                "series": series,
-                "director": director,
-                "studio": studio,
-                "publisher": publisher,
-                "source": "javbus",
-                "website": real_url,
-                "actor_photo": actor_photo,
-                "thumb": cover_url,
-                "poster": poster_url,
-                "extrafanart": extrafanart,
-                "trailer": "",
-                "image_download": image_download,
-                "image_cut": image_cut,
-                "mosaic": mosaic,
-                "wanted": "",
-            }
-            debug_info = "数据获取成功！"
-            LogBuffer.info().write(debug_info)
-        except Exception as e:
-            debug_info = f"数据生成出错: {str(e)}"
-            LogBuffer.info().write(debug_info)
-            raise Exception(debug_info)
-    except Exception as e:
-        LogBuffer.error().write(str(e))
-        dic = {
-            "title": "",
-            "thumb": "",
-            "website": "",
-        }
-    dic = {website_name: {"zh_cn": dic, "zh_tw": dic, "jp": dic}}
-    LogBuffer.req().write(f"({round(time.time() - start_time)}s) ")
-    return dic
-
-
-if __name__ == "__main__":
-    # yapf: disable
-    # print(main('LAFBD-034'))    # cwp,cwpbd 数字为2位时不带0
-    print(main('PMAXVR-008'))  # print(main('cwpbd-034'))    # cwp,cwpbd 数字为2位时不带0  # print(main('FC2-1262472'))    # 无结果  # print(main('STARS-199'))    # 禁止  # print(main('EDVR-043'))    # 无结果  # print(main('SSIS-243'))  # print(main('ABW-015'))  # print(main('DASD-972'))  # print(main('ss-036'))    # 无结果  # print(main('KMHRS-050'))  # print(main('KV-115'))    # 无结果  # print(main('070621_001'))  # print(main('heyzo-1031'))  # print(main('heyzo-0811'))  # print(main('heyzo-1673'))  # print(main('dv-1175'))    # 无结果，通过搜索有结果  # print(main('dv1175'))  # print(main('ssni-644'))  # print(main('010115-001'))  # print(main('ssni644'))  # print(main('BigTitsatWork-17-09-26'))  # print(main('BrazzersExxtra.21.02.01'))  # print(main('KA-001'))   # 无结果  # print(main('012715-793'))  # print(main('ssni-644', "https://www.javbus.com/SSNI-644"))  # print(main('ssni-802', ""))  # print(main('DirtyMasseur.20.07.26', "https://www.javbus.hair/DirtyMasseur-21-01-31"))
+        return CrawlerData(
+            number=number,
+            title=title,
+            originaltitle=title,
+            actors=split_values(actor),
+            tags=split_values(tag),
+            release=release,
+            year=year,
+            runtime=runtime,
+            series=series,
+            directors=split_values(director),
+            studio=studio,
+            publisher=publisher,
+            external_id=real_url,
+            actor_thumbs={name: url for name, url in actor_photo.items() if url},
+            thumb=cover_url,
+            poster=poster_url,
+            extrafanart=extrafanart,
+            image_download=image_download,
+            image_cut=image_cut,
+            mosaic=mosaic,
+        )

@@ -287,6 +287,36 @@ class BaseCrawler(GenericBaseCrawler[Context]):
         return Context(input=input)
 
 
+class LocalizedCrawler(BaseCrawler):
+    """使用日文详情作为原文，按需补充对应的本地化详情。"""
+
+    japanese_path: str
+    traditional_path: str
+
+    @abstractmethod
+    async def _language(self, ctx: Context, language: str, appoint_url: str) -> CrawlerData:
+        raise NotImplementedError
+
+    async def _scrape(self, ctx: Context) -> CrawlerData:
+        url = ctx.input.appoint_url.replace("/cn/", self.japanese_path).replace("/tw/", self.japanese_path)
+        original = await self._language(ctx, "jp", url)
+        language = ctx.input.language.value
+        target = {"zh_cn": "/cn/", "zh_tw": self.traditional_path}.get(language)
+        if not target or not isinstance(original.external_id, str):
+            return original
+        localized_url = original.external_id.replace(self.japanese_path, target, 1)
+        if localized_url == original.external_id:
+            return original
+        try:
+            localized = await self._language(ctx, language, localized_url)
+        except CralwerException as exc:
+            ctx.debug(f"本地化详情获取失败，使用日文数据 {exc}")
+            return original
+        localized.originaltitle = original.originaltitle
+        localized.originalplot = original.originalplot
+        return localized
+
+
 crawler_registry: dict[Website, type[GenericBaseCrawler[Never]]] = {}
 
 

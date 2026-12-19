@@ -4,10 +4,8 @@ import pytest
 from lxml import etree
 from parsel import Selector
 
-from mdcx.config.enums import Website
 from mdcx.crawlers import javbus, official
 from mdcx.crawlers.base import CralwerException
-from mdcx.crawlers.base.compat import LegacyCrawler
 from mdcx.crawlers.javdb_new import JavdbCrawler
 from mdcx.models.types import CrawlerInput
 
@@ -40,16 +38,16 @@ async def test_javdb_actor_markup_and_detail_number(links):
 
 
 @pytest.mark.asyncio
-async def test_javbus_reads_number_before_other_links(monkeypatch):
+async def test_javbus_reads_number_before_other_links():
     page = (
         "<h3>T38-069 Example</h3>"
         '<p><span class="header">識別碼:</span> T38-069 <a href="/search">Search</a></p>'
         '<div class="movie row"><a href="/star/1">Actor</a></div>'
     )
-    monkeypatch.setattr(javbus, "get_text_rate_limited", AsyncMock(return_value=(page, "")))
+    crawler = javbus.JavBusCrawler(Mock(get_text=AsyncMock(return_value=(page, ""))))
     task = CrawlerInput.empty()
     task.number = "T38-069"
-    result = await LegacyCrawler(javbus.main, Website.JAVBUS).run(task)
+    result = await crawler.run(task)
     assert result.data and result.data.number == task.number
     assert result.data.title == "Example"
     assert result.data.actors == ["Actor"]
@@ -63,9 +61,8 @@ async def test_javbus_reads_number_before_other_links(monkeypatch):
         ("<h3>Example</h3><p><span>識別碼:</span> OAE-3200</p>", "番号不符"),
     ],
 )
-async def test_javbus_rejects_wrong_detail_pages(monkeypatch, page, reason):
-    monkeypatch.setattr(javbus, "get_text_rate_limited", AsyncMock(return_value=(page, "")))
-    crawler = LegacyCrawler(javbus.main, Website.JAVBUS)
+async def test_javbus_rejects_wrong_detail_pages(page, reason):
+    crawler = javbus.JavBusCrawler(Mock(get_text=AsyncMock(return_value=(page, ""))))
     task = CrawlerInput.empty()
     task.number = "OAE-320"
     response = await crawler.run(task)
@@ -75,7 +72,7 @@ async def test_javbus_rejects_wrong_detail_pages(monkeypatch, page, reason):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("number, alias", [("OAE-320", "oae_00320"), ("T38-069", "t38.00069")])
-async def test_search_candidates(number, alias, monkeypatch):
+async def test_search_candidates(number, alias):
     rows = [number + "0", number + "A", "X" + number, alias]
     javdb = JavdbCrawler(Mock())
     ctx = javdb.new_context(CrawlerInput.empty())
@@ -87,8 +84,8 @@ async def test_search_candidates(number, alias, monkeypatch):
     assert await javdb._parse_search_page(ctx, Selector(cards), "") == ["https://javdb.com/v/3"]
 
     links = "".join(f'<a class="movie-box" href="/{code}?ref=search"></a>' for code in rows)
-    monkeypatch.setattr(javbus, "get_text_rate_limited", AsyncMock(return_value=(links, "")))
-    url = await javbus.get_real_url(number, "censored", "https://example.com", {})
+    crawler = javbus.JavBusCrawler(Mock(get_text=AsyncMock(return_value=(links, ""))))
+    url = await crawler.get_real_url(ctx, number, "censored", "https://example.com", {})
     assert url == f"https://example.com/{alias}?ref=search"
 
     links = "".join(f'<a class="img hover" href="/detail/{code}"></a>' for code in rows)

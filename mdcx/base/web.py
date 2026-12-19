@@ -4,7 +4,7 @@ import re
 import threading
 from io import BytesIO
 from pathlib import Path
-from typing import Literal, overload
+from typing import TYPE_CHECKING, Literal, overload
 
 import aiofiles.os
 from lxml import etree
@@ -19,12 +19,19 @@ from ..utils import executor
 from ..utils.file import check_pic_async
 from .web_sync import get_json_sync
 
+if TYPE_CHECKING:
+    from ..web_async import AsyncWebClient
+
 
 @overload
-async def check_url(url: str, length: Literal[False] = False, real_url: bool = False) -> str | None: ...
+async def check_url(
+    url: str, length: Literal[False] = False, real_url: bool = False, *, client: "AsyncWebClient | None" = None
+) -> str | None: ...
 @overload
-async def check_url(url: str, length: Literal[True] = True, real_url: bool = False) -> int | None: ...
-async def check_url(url: str, length: bool = False, real_url: bool = False):
+async def check_url(
+    url: str, length: Literal[True] = True, real_url: bool = False, *, client: "AsyncWebClient | None" = None
+) -> int | None: ...
+async def check_url(url: str, length: bool = False, real_url: bool = False, *, client: "AsyncWebClient | None" = None):
     """
     检测下载链接. 失败时返回 None.
 
@@ -42,7 +49,7 @@ async def check_url(url: str, length: bool = False, real_url: bool = False):
 
     try:
         # 使用 request 方法发送 HEAD 请求
-        response, error = await manager.computed.async_client.request("HEAD", url)
+        response, error = await (client or manager.computed.async_client).request("HEAD", url)
 
         # 处理请求失败的情况
         if response is None:
@@ -74,7 +81,7 @@ async def check_url(url: str, length: bool = False, real_url: bool = False):
         content_length = response.headers.get("Content-Length")
         if not content_length:
             # 如果没有获取到文件大小，尝试下载数据
-            content, error = await manager.computed.async_client.get_content(true_url)
+            content, error = await (client or manager.computed.async_client).get_content(true_url)
 
             if content is not None and len(content) > 0:
                 signal.add_log(f"✅ 检测链接通过: 预下载成功 {true_url}")
@@ -95,9 +102,9 @@ async def check_url(url: str, length: bool = False, real_url: bool = False):
         return
 
 
-async def get_avsox_domain() -> str:
+async def get_avsox_domain(*, client: "AsyncWebClient | None" = None) -> str:
     issue_url = "https://tellme.pw/avsox"
-    response, error = await manager.computed.async_client.get_text(issue_url)
+    response, error = await (client or manager.computed.async_client).get_text(issue_url)
     domain = "https://avsox.click"
     if response is not None:
         res = re.findall(r'(https://[^"]+)', response)
@@ -140,8 +147,8 @@ async def get_amazon_data(req_url: str) -> tuple[bool, str]:
     return True, html_info
 
 
-async def get_imgsize(url) -> tuple[int, int]:
-    response, _ = await manager.computed.async_client.request("GET", url, stream=True)
+async def get_imgsize(url, *, client: "AsyncWebClient | None" = None) -> tuple[int, int]:
+    response, _ = await (client or manager.computed.async_client).request("GET", url, stream=True)
     if response is None or response.status_code != 200:
         return 0, 0
     file_head = BytesIO()
@@ -167,7 +174,7 @@ async def get_imgsize(url) -> tuple[int, int]:
     return 0, 0
 
 
-async def get_dmm_trailer(trailer_url: str) -> str:
+async def get_dmm_trailer(trailer_url: str, *, client: "AsyncWebClient | None" = None) -> str:
     """
     尝试获取 dmm 最高分辨率预告片.
 
@@ -205,7 +212,7 @@ async def get_dmm_trailer(trailer_url: str) -> str:
     for i, suffix in enumerate(suffixes):
         if suffix in resolution_tag:
             for suf in suffixes[i + 1 :: -1]:
-                if await check_url(base_url + suf):
+                if await check_url(base_url + suf, client=client):
                     return base_url + suf
 
     return trailer_url

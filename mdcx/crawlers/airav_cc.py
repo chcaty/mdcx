@@ -1,15 +1,11 @@
-#!/usr/bin/env python3
 import json
 import re
-import time
 import urllib.parse
 
 from lxml import etree
 
 from ..config.enums import Website
-from ..config.manager import manager
-from ..models.log_buffer import LogBuffer
-from ..signals import signal
+from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
 
 
 def get_web_number(html):
@@ -39,15 +35,6 @@ def get_actor(html):
     except Exception:
         result = ""
     return result
-
-
-def get_actor_photo(actor):
-    actor = actor.split(",")
-    data = {}
-    for i in actor:
-        actor_photo = {i: ""}
-        data.update(actor_photo)
-    return data
 
 
 def get_studio(html):
@@ -102,115 +89,80 @@ def get_series(html):
     return result
 
 
-async def retry_request(real_url, web_info):
-    html_content, error = await manager.computed.async_client.get_text(real_url)
-    if html_content is None:
-        debug_info = f"网络请求错误: {error} "
-        LogBuffer.info().write(web_info + debug_info)
-        raise Exception(debug_info)
-    html_info = etree.fromstring(html_content, etree.HTMLParser())
-    title = get_title(html_info)  # 获取标题
-    if not title:
-        debug_info = "数据获取失败: 未获取到title！"
-        LogBuffer.info().write(web_info + debug_info)
-        raise Exception(debug_info)
-    web_number = get_web_number(html_info)  # 获取番号，用来替换标题里的番号
-    web_number1 = f"[{web_number}]"
-    title = title.replace(web_number1, "").strip()
-    outline = get_outline(html_info)
-    actor = get_actor(html_info)  # 获取actor
-    cover_url = get_cover(html_info)  # 获取cover
-    tag = get_tag(html_info)
-    studio = get_studio(html_info)
-    return html_info, title, outline, actor, cover_url, tag, studio
-
-
 def get_real_url(html, number):
     item_list = html.xpath('//div[@class="col oneVideo"]')
     for each in item_list:
         # href="/video?hid=99-21-39624"
-        detail_url = each.xpath(".//a/@href")[0]
-        title = each.xpath(".//h5/text()")[0]
+        detail_url = each.xpath("string(.//a/@href)")
+        title = each.xpath("string(.//h5)")
         # 注意去除马赛克破坏版这种几乎没有有效字段的条目
         if number.upper() in title and all(keyword not in title for keyword in ["克破", "无码破解", "無碼破解"]):
             return detail_url
     return ""
 
 
-async def main(
-    number,
-    appoint_url="",
-    language="zh_cn",
-    **kwargs,
-):
-    start_time = time.time()
-    website_name = "airav_cc"
-    LogBuffer.req().write(f"-> {website_name}[{language}]")
-    number = number.upper()
-    if re.match(r"N\d{4}", number):  # n1403
-        number = number.lower()
-    real_url = appoint_url
-    image_cut = "right"
-    image_download = False
-    mosaic = "有码"
-    airav_url = manager.config.get_site_url(Website.AIRAV_CC, "https://airav.io")
-    if language == "zh_cn":
-        airav_url += "/cn"
-    web_info = "\n       "
-    LogBuffer.info().write(f" \n    🌐 airav[{language.replace('zh_', '')}]")
+class AiravCcCrawler(BaseCrawler):
+    @classmethod
+    def site(cls) -> Website:
+        return Website.AIRAV_CC
 
-    # real_url = 'https://airav5.fun/jp/playon.aspx?hid=44733'
+    @classmethod
+    def base_url_(cls) -> str:
+        return "https://airav.io"
 
-    try:  # 捕获主动抛出的异常
+    async def retry_request(self, ctx: Context, real_url):
+        html_content = await self._request_text(ctx, real_url)
+        html_info = etree.fromstring(html_content, etree.HTMLParser())
+        title = get_title(html_info)  # 获取标题
+        if not title:
+            raise CralwerException("数据获取失败: 未获取到title！")
+        web_number = get_web_number(html_info)  # 获取番号，用来替换标题里的番号
+        web_number1 = f"[{web_number}]"
+        title = title.replace(web_number1, "").strip()
+        outline = get_outline(html_info)
+        actor = get_actor(html_info)  # 获取actor
+        cover_url = get_cover(html_info)  # 获取cover
+        tag = get_tag(html_info)
+        studio = get_studio(html_info)
+        return html_info, title, outline, actor, cover_url, tag, studio
+
+    async def _scrape(self, ctx: Context) -> CrawlerData:
+        number = ctx.input.number
+        appoint_url = ctx.input.appoint_url
+        language = ctx.input.language.value
+        number = number.upper()
+        if re.match(r"N\d{4}", number):  # n1403
+            number = number.lower()
+        real_url = appoint_url
+        image_cut = "right"
+        image_download = False
+        mosaic = "有码"
+        airav_url = self.base_url
+        if language == "zh_cn":
+            airav_url += "/cn"
+
         if not real_url:
             # 通过搜索获取real_url https://airav.io/search_result?kw=ssis-200
             url_search = airav_url + f"/search_result?kw={number}"
             debug_info = f"搜索地址: {url_search} "
-            LogBuffer.info().write(web_info + debug_info)
-
-            # ========================================================================搜索番号
-            html_search, error = await manager.computed.async_client.get_text(url_search)
-            if html_search is None:
-                debug_info = f"网络请求错误: {error} "
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
+            ctx.debug(debug_info)
+            html_search = await self._request_text(ctx, url_search, search=True)
             html = etree.fromstring(html_search, etree.HTMLParser())
-            real_url = html.xpath('//div[@class="col oneVideo"]//a[@href]/@href')
-            # if real_url:
-            #     real_url = airav_url + '/' + real_url[0]
-            # else:
-            # 没有搜索结果
+            candidates = html.xpath('//div[@class="col oneVideo"]//a[@href]/@href')
+            real_url = candidates[0] if len(candidates) == 1 else get_real_url(html, number)
             if not real_url:
-                debug_info = "搜索结果: 未匹配到番号！"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-
+                raise CralwerException("搜索结果: 未匹配到番号！")
+            real_url = urllib.parse.urljoin(airav_url, real_url)
         if real_url:
-            # 只有一个搜索结果时直接取值 多个则进入判断
-            real_url = real_url[0] if len(real_url) == 1 else get_real_url(html, number)
-            # 搜索结果页面有条目，但无法匹配到番号
-            if not real_url:
-                debug_info = "搜索结果: 未匹配到番号！"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-            else:
-                real_url = urllib.parse.urljoin(airav_url, real_url) if real_url.startswith("/") else real_url
-
             debug_info = f"番号地址: {real_url} "
-            LogBuffer.info().write(web_info + debug_info)
-
-            html_info, title, outline, actor, cover_url, tag, studio = await retry_request(real_url, web_info)
-
+            ctx.debug(debug_info)
+            html_info, title, outline, actor, cover_url, tag, studio = await self.retry_request(ctx, real_url)
             if cover_url.startswith("/"):  # coverurl 可能是相对路径
                 cover_url = urllib.parse.urljoin(airav_url, cover_url)
-
             temp_str = title + outline + actor + tag + studio
             if "�" in temp_str:
                 debug_info = f"{number} 请求 airav_cc 返回内容存在乱码 �"
-                signal.add_log(debug_info)
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-            actor_photo = get_actor_photo(actor)
+                raise CralwerException(debug_info)
             number = get_number(html_info, number)
             release = get_release(html_info)
             year = get_year(release)
@@ -225,91 +177,28 @@ async def main(
             title_rep = ["第一集", "第二集", " - 上", " - 下", " 上集", " 下集", " -上", " -下"]
             for each in title_rep:
                 title = title.replace(each, "").strip()
-            try:
-                dic = {
-                    "number": number,
-                    "title": title,
-                    "originaltitle": title,
-                    "actor": actor,
-                    "outline": outline,
-                    "originalplot": outline,
-                    "tag": tag,
-                    "release": release,
-                    "year": year,
-                    "runtime": runtime,
-                    "score": score,
-                    "series": series,
-                    "director": director,
-                    "studio": studio,
-                    "publisher": publisher,
-                    "source": "airav_cc",
-                    "actor_photo": actor_photo,
-                    "thumb": cover_url,
-                    "poster": cover_url.replace("big_pic", "small_pic"),
-                    "extrafanart": extrafanart,
-                    "trailer": "",
-                    "image_download": image_download,
-                    "image_cut": image_cut,
-                    "mosaic": mosaic,
-                    "website": real_url,
-                    "wanted": "",
-                }
-                debug_info = "数据获取成功！"
-                LogBuffer.info().write(web_info + debug_info)
-            except Exception as e:
-                debug_info = f"数据生成出错: {str(e)}"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-    except Exception as e:
-        # print(traceback.format_exc())
-        LogBuffer.error().write(str(e))
-        dic = {
-            "title": "",
-            "thumb": "",
-            "website": "",
-        }
-    dic = {website_name: {language: dic}}
-    LogBuffer.req().write(f"({round(time.time() - start_time)}s) ")
-    return dic
-
-
-if __name__ == "__main__":
-    # yapf: disable
-    # print(main('', 'https://airav.io/playon.aspx?hid=99-21-46640'))
-    # print(main('PRED-300'))    # 马赛克破坏版
-    # print(main('snis-036', language='jp'))
-    # print(main('snis-036'))
-    # print(main('MIAE-346'))
-    # print(main('STARS-1919'))    # poster图片
-    # print(main('abw-157'))
-    # print(main('abs-141'))
-    # print(main('HYSD-00083'))
-    # print(main('IESP-660'))
-    # print(main('n1403'))
-    # print(main('GANA-1910'))
-    # print(main('heyzo-1031'))
-    # print(main('x-art.19.11.03'))
-    # print(main('032020-001'))
-    # print(main('S2M-055'))
-    # print(main('LUXU-1217'))
-    # print(main('1101132', ''))
-    # print(main('OFJE-318'))
-    # print(main('110119-001'))
-    # print(main('abs-001'))
-    # print(main('SSIS-090', ''))
-    # print(main('SSIS-090', ''))
-    # print(main('SNIS-016', ''))
-    # print(main('HYSD-00083', ''))
-    # print(main('IESP-660', ''))
-    # print(main('n1403', ''))
-    # print(main('GANA-1910', ''))
-    # print(main('heyzo-1031', ''))
-    # print(main('x-art.19.11.03'))
-    # print(main('032020-001', ''))
-    # print(main('S2M-055', ''))
-    # print(main('LUXU-1217', ''))
-    # print(main('x-art.19.11.03', ''))
-    # print(main('ssis-200', ''))     # 多个搜索结果
-    # print(main('JUY-331', ''))      # 存在系列字段
-    # print(main('SONE-248', ''))      # 简介存在无效信息  "*根据分发方式,内容可能会有所不同"
-    print('CAWD-688', '')  # 无码破解
+            return CrawlerData(
+                number=number,
+                title=title,
+                originaltitle=title,
+                actors=split_values(actor),
+                outline=outline,
+                originalplot=outline,
+                tags=split_values(tag),
+                release=release,
+                year=year,
+                runtime=runtime,
+                score=score,
+                series=series,
+                directors=split_values(director),
+                studio=studio,
+                publisher=publisher,
+                thumb=cover_url,
+                poster=cover_url.replace("big_pic", "small_pic"),
+                extrafanart=extrafanart,
+                image_download=image_download,
+                image_cut=image_cut,
+                mosaic=mosaic,
+                external_id=real_url,
+            )
+        raise CralwerException("未找到匹配的详情页")

@@ -10,7 +10,7 @@ from .guochan import get_extra_info, get_number_list
 
 def get_detail_info(html, number, file_path):
     title_h1 = html.xpath('//div[@class="entry-content "]/p/text()')
-    title = title_h1[0].replace(number + " ", "").strip() if title_h1 else number
+    title = title_h1[0].replace(number + " ", "").strip() if title_h1 else ""
     actor = get_extra_info(title, file_path, info_type="actor")
     tmp_tag = html.xpath('//header//div[@class="categories-wrap"]/a/text()')
     # 标签转简体
@@ -61,12 +61,10 @@ class CableavCrawler(BaseCrawler):
             n_list = number_list[:1] + filename_list
             for each in n_list:
                 real_url = f"{cableav_url}/?s={each}"
-                # real_url = 'https://cableav.tv/s?s=%E6%9F%9A%E5%AD%90%E7%8C%AB'
                 ctx.debug(f"请求地址: {real_url} ")
                 response = await self._request_text(ctx, real_url)
                 search_page = etree.fromstring(response, etree.HTMLParser())
                 result, number, title, real_url = get_real_url(search_page, n_list)
-                # real_url = 'https://cableav.tv/hyfaqwfjhio'
                 if result:
                     break
             else:
@@ -77,6 +75,8 @@ class CableavCrawler(BaseCrawler):
             raise CralwerException(f"没有找到数据 {error} ")
         detail_page = etree.fromstring(response, etree.HTMLParser())
         number, title, actor, cover_url, tag = get_detail_info(detail_page, number, file_path)
+        if not title:
+            raise CralwerException("未找到作品标题")
         return CrawlerData(
             number=number,
             title=title,

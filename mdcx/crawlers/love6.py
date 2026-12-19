@@ -19,7 +19,7 @@ def get_title(
 ):
     if not title:
         result = html.xpath("//title/text()")
-        if result:
+        if result and (number in result[0] or html.xpath('//div[@class="video_description"]')):
             title = result[0].replace(number, "")
             for key in actors:
                 title = title.replace(key, "")
@@ -135,8 +135,6 @@ class Love6Crawler(BaseCrawler):
         mosaic = ""
         title = ""
         poster = ""
-
-        # real_url = 'https://love6.tv/albums/view/NDI2Mw=='
 
         if not real_url:
             # 通过搜索获取real_url

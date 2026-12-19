@@ -200,10 +200,6 @@ class HdoubanCrawler(BaseCrawler):
         trailer = ""
         hdouban_url = self.base_url
 
-        # real_url = 'https://byym21.com/moviedetail/153858'
-        # real_url = 'https://byym21.com/moviedetail/2202'
-        # real_url = 'https://byym21.com/moviedetail/435868'
-
         if not real_url:
             number_org = [number]
             file_name = os.path.splitext(os.path.split(file_path)[1])[0].upper() if file_path else ""

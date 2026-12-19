@@ -125,8 +125,6 @@ class LulubarCrawler(BaseCrawler):
         mosaic = ""
         poster = ""
 
-        # real_url = 'https://lulubar.co/video/detail?id=340460'
-
         if not real_url:
             # 通过搜索获取real_url
             url_search = f"{self.base_url}/video/bysearch?search={number}&page=1"

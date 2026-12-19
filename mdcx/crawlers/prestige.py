@@ -33,13 +33,15 @@ def get_tag(page_data):
     return ",".join(new_list)
 
 
-def get_real_url(html_search, number):
-    result = html_search["hits"]["hits"]
+def get_real_url(html_search, number, base_url):
+    if not isinstance(html_search, dict):
+        raise CralwerException("Prestige 搜索返回内容异常")
+    result = html_search.get("hits", {}).get("hits", [])
     for each in result:
         productUuid = each["_source"]["productUuid"]
         deliveryItemId = each["_source"]["deliveryItemId"]
         if deliveryItemId.endswith(number.upper()):
-            return "https://www.prestige-av.com/api/product/" + productUuid
+            return base_url + "/api/product/" + productUuid
     return ""
 
 
@@ -63,7 +65,6 @@ class PrestigeCrawler(BaseCrawler):
         poster = ""
 
         # search_url = https://www.prestige-av.com/api/search?isEnabledQuery=true&searchText=abw-130&isEnableAggregation=false&release=false&reservation=false&soldOut=false&from=0&aggregationTermsSize=0&size=20
-        # real_url = https://www.prestige-av.com/api/product/2e4a2de8-7275-4803-bb07-7585fd4f2ff3
 
         if not real_url:
             # 通过搜索获取real_url
@@ -72,7 +73,7 @@ class PrestigeCrawler(BaseCrawler):
             html_search, error = await self.async_client.get_json(search_url)
             if html_search is None:
                 raise CralwerException(f"网络请求错误: {error} ")
-            real_url = get_real_url(html_search, number)
+            real_url = get_real_url(html_search, number, self.base_url)
             if not real_url:
                 raise CralwerException("搜索结果: 未匹配到番号！")
         if real_url:
@@ -82,6 +83,8 @@ class PrestigeCrawler(BaseCrawler):
             page_data, error = await self.async_client.get_json(real_url)
             if page_data is None:
                 raise CralwerException(f"网络请求错误: {error} ")
+            if not isinstance(page_data, dict) or not page_data.get("title"):
+                raise CralwerException("Prestige 详情页未提供作品标题")
             title = page_data["title"].replace("【配信専用】", "")
             if not title:
                 raise CralwerException("数据获取失败: 未获取到 title！")

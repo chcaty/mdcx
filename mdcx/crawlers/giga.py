@@ -1,11 +1,9 @@
-#!/usr/bin/env python3
 import re
-import time
 
 from lxml import etree
 
-from ..config.manager import manager
-from ..models.log_buffer import LogBuffer
+from ..config.enums import Website
+from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
 
 
 def get_web_number(html, number):
@@ -25,15 +23,6 @@ def get_actor(html):
     except Exception:
         result = ""
     return result
-
-
-def get_actor_photo(actor):
-    actor = actor.split(",")
-    data = {}
-    for i in actor:
-        actor_photo = {i: ""}
-        data.update(actor_photo)
-    return data
 
 
 def get_director(html):
@@ -78,17 +67,6 @@ def get_tag(html):
     return ",".join(result) if result else ""
 
 
-async def get_trailer(real_url):
-    # https://www.giga-web.jp/product/index.php?product_id=6841
-    # https://www.giga-web.jp/product/player_sample.php?id=6841&q=h
-    url = real_url.replace("index.php?product_id=", "player_sample.php?id=") + "&q=h"
-    html, error = await manager.computed.async_client.get_text(url)
-    if html is not None:
-        # <source src="https://cdn-dl.webstream.ne.jp/gigadlcdn/dl/X4baSNNrcDfRdCiSN4we_s_sample/ghov28_6000.mp4" type='video/mp4'>
-        result = re.findall(r'<source src="([^"]+)', html)
-    return result[0] if result else ""
-
-
 def get_cover(html):
     result = html.xpath('//div[@class="smh"]/li/ul/li/a/@href')
     cover = result[0].replace("http://", "https://") if result else ""
@@ -119,78 +97,57 @@ def get_real_url(html, number):
     return ""
 
 
-async def main(
-    number,
-    appoint_url="",
-    **kwargs,
-):
-    start_time = time.time()
-    website_name = "giga"
-    LogBuffer.req().write(f"-> {website_name}")
-    real_url = appoint_url
-    image_cut = "right"
-    image_download = True
-    url_search = ""
-    mosaic = "有码"
-    web_info = "\n       "
-    LogBuffer.info().write(" \n    🌐 giga")
-    debug_info = ""
+class GigaCrawler(BaseCrawler):
+    @classmethod
+    def site(cls) -> Website:
+        return Website.GIGA
 
-    # real_url = 'https://www.giga-web.jp/product/index.php?product_id=6835'
+    @classmethod
+    def base_url_(cls) -> str:
+        return "https://www.giga-web.jp"
 
-    try:  # 捕获主动抛出的异常
+    async def get_trailer(self, ctx: Context, real_url):
+        # https://www.giga-web.jp/product/index.php?product_id=6841
+        # https://www.giga-web.jp/product/player_sample.php?id=6841&q=h
+        url = real_url.replace("index.php?product_id=", "player_sample.php?id=") + "&q=h"
+        html, error = await self.async_client.get_text(url)
+        if html is not None:
+            # <source src="https://cdn-dl.webstream.ne.jp/gigadlcdn/dl/X4baSNNrcDfRdCiSN4we_s_sample/ghov28_6000.mp4" type='video/mp4'>
+            result = re.findall(r'<source src="([^"]+)', html)
+        return result[0] if result else ""
+
+    async def _scrape(self, ctx: Context) -> CrawlerData:
+        number = ctx.input.number
+        appoint_url = ctx.input.appoint_url
+        real_url = appoint_url
+        image_cut = "right"
+        image_download = True
+        url_search = ""
+        mosaic = "有码"
+
         if not real_url:
             # 通过搜索获取real_url https://www.giga-web.jp/search/?keyword=GHOV-22
-            url_search = f"https://www.giga-web.jp/search/?keyword={number}"
-            debug_info = f"搜索地址: {url_search} "
-            LogBuffer.info().write(web_info + debug_info)
-
-            # ========================================================================搜索番号
-            html_search, error = await manager.computed.async_client.get_text(url_search)
-            if html_search is None:
-                debug_info = f"网络请求错误: {error} "
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-
+            url_search = f"{self.base_url}/search/?keyword={number}"
+            ctx.debug(f"搜索地址: {url_search} ")
+            html_search = await self._request_text(ctx, url_search, search=True)
             if "/cookie_set.php" in html_search:
-                url_cookies = "https://www.giga-web.jp/cookie_set.php"
-                html_cookies, error = await manager.computed.async_client.get_text(url_cookies)
-                if html_cookies is None:
-                    debug_info = f"网络请求错误: {error} "
-                    LogBuffer.info().write(web_info + debug_info)
-                    raise Exception(debug_info)
-                html_search, error = await manager.computed.async_client.get_text(url_search)
-                if html_search is None:
-                    debug_info = f"网络请求错误: {error} "
-                    LogBuffer.info().write(web_info + debug_info)
-                    raise Exception(debug_info)
-
+                url_cookies = self.base_url + "/cookie_set.php"
+                await self._request_text(ctx, url_cookies)
+                html_search = await self._request_text(ctx, url_search, search=True)
             html = etree.fromstring(html_search, etree.HTMLParser())
             real_url = get_real_url(html, number)
             if not real_url:
-                debug_info = "搜索结果: 未匹配到番号！"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-
+                raise CralwerException("搜索结果: 未匹配到番号！")
         if real_url:
-            debug_info = f"番号地址: {real_url}"
-            LogBuffer.info().write(web_info + debug_info)
-            html_content, error = await manager.computed.async_client.get_text(real_url)
-            if html_content is None:
-                debug_info = f"网络请求错误: {error}"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
+            ctx.debug(f"番号地址: {real_url}")
+            html_content = await self._request_text(ctx, real_url)
             html_info = etree.fromstring(html_content, etree.HTMLParser())
-
             title = get_title(html_info)
             if not title:
-                debug_info = "数据获取失败: 未获取到title！"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
+                raise CralwerException("数据获取失败: 未获取到title！")
             number = get_web_number(html_info, number)
             outline = get_outline(html_info)
             actor = get_actor(html_info)
-            actor_photo = get_actor_photo(actor)
             poster, cover_url = get_cover(html_info)
             release = get_release(html_info)
             year = get_year(release)
@@ -202,57 +159,30 @@ async def main(
             studio = "GIGA"
             publisher = "GIGA"
             extrafanart = get_extrafanart(html_info)
-            trailer = await get_trailer(real_url)
-            try:
-                dic = {
-                    "number": number,
-                    "title": title,
-                    "originaltitle": title,
-                    "actor": actor,
-                    "outline": outline,
-                    "originalplot": outline,
-                    "tag": tag,
-                    "release": release,
-                    "year": year,
-                    "runtime": runtime,
-                    "score": score,
-                    "series": series,
-                    "director": director,
-                    "studio": studio,
-                    "publisher": publisher,
-                    "source": "giga",
-                    "actor_photo": actor_photo,
-                    "thumb": cover_url,
-                    "poster": poster,
-                    "extrafanart": extrafanart,
-                    "trailer": trailer,
-                    "image_download": image_download,
-                    "image_cut": image_cut,
-                    "mosaic": mosaic,
-                    "website": real_url,
-                    "wanted": "",
-                }
-                debug_info = "数据获取成功！"
-                LogBuffer.info().write(web_info + debug_info)
-
-            except Exception as e:
-                debug_info = f"数据生成出错: {str(e)}"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-    except Exception as e:
-        # print(traceback.format_exc())
-        LogBuffer.error().write(str(e))
-        dic = {
-            "title": "",
-            "thumb": "",
-            "website": "",
-        }
-    dic = {website_name: {"zh_cn": dic, "zh_tw": dic, "jp": dic}}
-    LogBuffer.req().write(f"({round(time.time() - start_time)}s) ")
-    return dic
-
-
-if __name__ == "__main__":
-    # yapf: disable
-    # print(main('TRE-82'))   # 没有背景图，封面图查找路径变了
-    print(main('gsad-18'))  # 没有背景图，封面图查找路径变了  # print(main('GHOV-21'))  # print(main('GHOV-28'))  # print(main('MIAE-346'))  # print(main('STARS-1919'))    # poster图片  # print(main('abw-157'))  # print(main('abs-141'))
+            trailer = await self.get_trailer(ctx, real_url)
+            return CrawlerData(
+                number=number,
+                title=title,
+                originaltitle=title,
+                actors=split_values(actor),
+                outline=outline,
+                originalplot=outline,
+                tags=split_values(tag),
+                release=release,
+                year=year,
+                runtime=runtime,
+                score=score,
+                series=series,
+                directors=split_values(director),
+                studio=studio,
+                publisher=publisher,
+                thumb=cover_url,
+                poster=poster,
+                extrafanart=extrafanart,
+                trailer=trailer,
+                image_download=image_download,
+                image_cut=image_cut,
+                mosaic=mosaic,
+                external_id=real_url,
+            )
+        raise CralwerException("未找到匹配的详情页")

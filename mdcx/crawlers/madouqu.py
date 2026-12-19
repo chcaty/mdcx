@@ -12,7 +12,7 @@ def get_detail_info(html, number, file_path):
     detail_info = html.xpath('//div[@class="entry-content u-text-format u-clearfix"]//p//text()')
     # detail_info = html.xpath('//div[@class="entry-content u-text-format u-clearfix"]//text()')
     title_h1 = html.xpath('//div[@class="cao_entry_header"]/header/h1/text()')
-    title = title_h1[0].replace(number, "").strip() if title_h1 else number
+    title = title_h1[0].replace(number, "").strip() if title_h1 else ""
     actor = ""
     number = ""
     for i, t in enumerate(detail_info):
@@ -84,7 +84,6 @@ class MadouquCrawler(BaseCrawler):
             n_list = number_list[:1] + filename_list
             for each in n_list:
                 real_url = f"{madouqu_url}/?s={each}"
-                # real_url = 'https://madouqu.com/?s=XSJ-138.%E5%85%BB%E5%AD%90%E7%9A%84%E7%A7%98%E5%AF%86%E6%95%99%E5%AD%A6EP6'
                 ctx.debug(f"请求地址: {real_url} ")
                 response = await self._request_text(ctx, real_url)
                 search_page = etree.fromstring(response, etree.HTMLParser())
@@ -99,6 +98,8 @@ class MadouquCrawler(BaseCrawler):
             raise CralwerException(f"没有找到数据 {error} ")
         detail_page = etree.fromstring(response, etree.HTMLParser())
         number, title, actor, cover_url, studio, release, year = get_detail_info(detail_page, number, file_path)
+        if not title:
+            raise CralwerException("未找到作品标题")
         return CrawlerData(
             number=number,
             title=title,

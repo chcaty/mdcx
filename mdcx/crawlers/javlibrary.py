@@ -1,12 +1,9 @@
-#!/usr/bin/env python3
 import re
-import time
 
 from lxml import etree
 
 from ..config.enums import Website
-from ..config.manager import manager
-from ..models.log_buffer import LogBuffer
+from .base import Context, CralwerException, CrawlerData, LocalizedCrawler, split_values
 
 
 def get_real_url(html, number, domain_2):
@@ -46,15 +43,6 @@ def get_actor(html):
     result = html.xpath('//div[@id="video_cast"]/table/tr/td[@class="text"]/span/span[@class="star"]/a/text()')
     result = str(result).strip(" []").replace("'", "").replace(", ", ",") if result else ""
     return result
-
-
-def get_actor_photo(actor):
-    actor_photo = {}
-    if actor:
-        actor_list = actor.split(",")
-        for each in actor_list:
-            actor_photo[each] = ""
-    return actor_photo
 
 
 def get_cover(html):
@@ -118,90 +106,65 @@ def get_wanted(html):
     return str(result[0]) if result else ""
 
 
-async def main(
-    number,
-    appoint_url="",
-    language="zh_cn",
-    **kwargs,
-):
-    start_time = time.time()
-    website_name = "javlibrary"
-    LogBuffer.req().write(f"-> {website_name}[{language}]")
+class JavLibraryCrawler(LocalizedCrawler):
+    @classmethod
+    def site(cls) -> Website:
+        return Website.JAVLIBRARY
 
-    use_proxy = not manager.config.get_site_config(Website.JAVLIBRARY).custom_url
-    domain = manager.config.get_site_url(Website.JAVLIBRARY, "https://www.javlibrary.com")
-    real_url = appoint_url
-    title = ""
-    cover_url = ""
-    url_search = ""
-    if language == "zh_cn":
-        javlibrary_url = domain + "/cn/vl_searchbyid.php?keyword="
-        domain_2 = f"{domain}/cn"
-    elif language == "zh_tw":
-        javlibrary_url = domain + "/tw/vl_searchbyid.php?keyword="
-        domain_2 = f"{domain}/tw"
-    else:
-        javlibrary_url = domain + "/ja/vl_searchbyid.php?keyword="
-        domain_2 = f"{domain}/ja"
-    web_info = "\n       "
-    LogBuffer.info().write(f" \n    🌐 javlibrary[{language.replace('zh_', '')}]")
-    debug_info = ""
+    @classmethod
+    def base_url_(cls) -> str:
+        return "https://www.javlibrary.com"
 
-    try:  # 捕获主动抛出的异常
+    japanese_path = "/ja/"
+    traditional_path = "/tw/"
+
+    async def _language(self, ctx: Context, language: str, appoint_url: str) -> CrawlerData:
+        number = ctx.input.number
+
+        use_proxy = self.base_url == self.base_url_()
+        domain = self.base_url
+        real_url = appoint_url
+        title = ""
+        cover_url = ""
+        url_search = ""
+        if language == "zh_cn":
+            javlibrary_url = domain + "/cn/vl_searchbyid.php?keyword="
+            domain_2 = f"{domain}/cn"
+        elif language == "zh_tw":
+            javlibrary_url = domain + "/tw/vl_searchbyid.php?keyword="
+            domain_2 = f"{domain}/tw"
+        else:
+            javlibrary_url = domain + "/ja/vl_searchbyid.php?keyword="
+            domain_2 = f"{domain}/ja"
+
         if not real_url:
             # 生成搜索地址
             url_search = javlibrary_url + number
-            debug_info = f"搜索地址: {url_search} "
-            LogBuffer.info().write(web_info + debug_info)
-
-            html_search, error = await manager.computed.async_client.get_text(url_search, use_proxy=use_proxy)
-            if html_search is None:
-                debug_info = f"请求错误: {error} "
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-
+            ctx.debug(f"搜索地址: {url_search} ")
+            html_search = await self._request_text(ctx, url_search, search=True, use_proxy=use_proxy)
             # 判断返回内容是否有问题
             if "Cloudflare" in html_search:
                 real_url = ""
-                debug_info = "搜索结果: 被 Cloudflare 5 秒盾拦截！"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-
+                raise CralwerException("搜索结果: 被 Cloudflare 5 秒盾拦截！")
             # 获取链接
             html = etree.fromstring(html_search, etree.HTMLParser())
             real_url = get_real_url(html, number, domain_2)
             if not real_url:
-                debug_info = "搜索结果: 未匹配到番号！"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-
+                raise CralwerException("搜索结果: 未匹配到番号！")
         if real_url:
-            debug_info = f"番号地址: {real_url} "
-            LogBuffer.info().write(web_info + debug_info)
-
-            html_info, error = await manager.computed.async_client.get_text(real_url, use_proxy=use_proxy)
-            if html_info is None:
-                debug_info = f"请求错误: {error} "
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-
+            ctx.debug(f"番号地址: {real_url} ")
+            html_info = await self._request_text(ctx, real_url, use_proxy=use_proxy)
             # 判断返回内容是否有问题
             if "Cloudflare" in html_info:
                 real_url = ""
-                debug_info = "搜索结果: 被 Cloudflare 5 秒盾拦截！"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-
+                raise CralwerException("搜索结果: 被 Cloudflare 5 秒盾拦截！")
             html_detail = etree.fromstring(html_info, etree.HTMLParser())
             title = get_title(html_detail)
             if not title:
-                debug_info = "数据获取失败: 未获取到标题！"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
+                raise CralwerException("数据获取失败: 未获取到标题！")
             web_number = get_number(html_detail, number)
             title = title.replace(web_number + " ", "")  # 去掉标题里的番号
             actor = get_actor(html_detail)  # 获取actor
-            actor_photo = get_actor_photo(actor)
             cover_url = get_cover(html_detail)  # 获取cover
             tag = get_tag(html_detail)
             release = get_release(html_detail)
@@ -212,64 +175,24 @@ async def main(
             score = get_score(html_detail)
             director = get_director(html_detail)
             wanted = get_wanted(html_detail)
-
-            try:
-                dic = {
-                    "number": web_number,
-                    "title": title,
-                    "originaltitle": title,
-                    "actor": actor,
-                    "outline": "",
-                    "originalplot": "",
-                    "tag": tag,
-                    "release": release,
-                    "year": year,
-                    "runtime": runtime,
-                    "score": score,
-                    "series": "",
-                    "director": director,
-                    "studio": studio,
-                    "publisher": publisher,
-                    "source": "javlibrary",
-                    "website": real_url,
-                    "actor_photo": actor_photo,
-                    "thumb": cover_url,
-                    "poster": "",
-                    "extrafanart": [],
-                    "trailer": "",
-                    "image_download": False,
-                    "image_cut": "right",
-                    "mosaic": "有码",
-                    "wanted": wanted,
-                }
-                debug_info = "数据获取成功！"
-                LogBuffer.info().write(web_info + debug_info)
-
-            except Exception as e:
-                debug_info = f"数据生成出错: {str(e)}"
-                LogBuffer.info().write(web_info + debug_info)
-                raise Exception(debug_info)
-
-    except Exception as e:
-        # print(traceback.format_exc())
-        LogBuffer.error().write(str(e))
-        dic = {
-            "title": "",
-            "thumb": "",
-            "website": "",
-        }
-    dic = {website_name: {language: dic}}
-    LogBuffer.req().write(f"({round(time.time() - start_time)}s) ")
-    return dic
-
-
-if __name__ == "__main__":
-    # print(main('ABW-203'))
-    # print(main('SSNI-99'))
-    # print(main('SSNI-990'))
-    # print(main('SSNI-994'))
-    # print(main('SSNI-795'))
-    # print(main(' IPX-071'))
-    print(
-        main("SNIS-003")
-    )  # print(main('SSIS-118'))  # print(main('AA-007'))  # print(main('abs-141'))  # print(main('HYSD-00083'))  # print(main('IESP-660'))  # print(main('n1403'))  # print(main('GANA-1910'))  # print(main('heyzo-1031'))  # print(main_us('x-art.19.11.03'))  # print(main('032020-001'))  # print(main('S2M-055'))  # print(main('LUXU-1217'))  # print(main('SSIS-001', ''))  # print(main('SSIS-090', ''))  # print(main('SNIS-016', ''))  # print(main('HYSD-00083', ''))  # print(main('IESP-660', ''))  # print(main('n1403', ''))  # print(main('GANA-1910', ''))  # print(main('heyzo-1031', ''))  # print(main_us('x-art.19.11.03'))  # print(main('032020-001', ''))  # print(main('S2M-055', ''))  # print(main('LUXU-1217', ''))  # print(main_us('x-art.19.11.03', ''))
+            return CrawlerData(
+                number=web_number,
+                title=title,
+                originaltitle=title,
+                actors=split_values(actor),
+                tags=split_values(tag),
+                release=release,
+                year=year,
+                runtime=runtime,
+                score=score,
+                directors=split_values(director),
+                studio=studio,
+                publisher=publisher,
+                external_id=real_url,
+                thumb=cover_url,
+                image_download=False,
+                image_cut="right",
+                mosaic="有码",
+                wanted=wanted,
+            )
+        raise CralwerException("未找到匹配的详情页")

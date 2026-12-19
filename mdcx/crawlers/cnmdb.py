@@ -100,14 +100,9 @@ class CnmdbCrawler(BaseCrawler):
 
         if real_url:
             ctx.debug(f"番号地址: {real_url} ")
-            response, error = await self.async_client.get_text(real_url)
-            if response is not None:
-                detail_page = etree.fromstring(response, etree.HTMLParser())
-                result, number, title, actor, real_url, cover_url, studio, series = get_detail_info(
-                    detail_page, real_url
-                )
-            else:
-                raise CralwerException("没有找到数据")
+            response = await self._request_text(ctx, real_url)
+            detail_page = etree.fromstring(response, etree.HTMLParser())
+            result, number, title, actor, real_url, cover_url, studio, series = get_detail_info(detail_page, real_url)
         else:
             # 处理番号
             number_list, filename_list = get_number_list(number, appoint_number, file_path)

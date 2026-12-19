@@ -161,9 +161,6 @@ class AvsexCrawler(BaseCrawler):
         mosaic = ""
         url_search = ""
         poster_url = ""
-        # real_url = 'https://paycalling.com/#/home/video/332642'
-        # real_url = 'https://9sex.tv/web/video?id=317900'
-        # real_url = 'https://gg5.co/cn/video/detail/359635'
 
         if not real_url:
             # https://avsex.cc/web/search?page=1&keyWord=ssis

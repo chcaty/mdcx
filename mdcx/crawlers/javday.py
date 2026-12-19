@@ -192,10 +192,11 @@ class JavDayCrawler(BaseCrawler):
 
         javday_url = self.base_url
         real_url = appoint_url
-        real_html_content = ""
+        real_html_content = await self._request_text(ctx, real_url) if real_url else ""
         # 处理番号
         number_list, filename_list = get_number_list(number, appoint_number, file_path)
         if not real_url:
+            debug_info = "未找到可搜索的番号"
             total_number_list = number_list + filename_list
             number_list_new = list(set(total_number_list))
             number_list_new.sort(key=total_number_list.index)
