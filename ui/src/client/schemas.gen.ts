@@ -764,6 +764,21 @@ export const ConfigSchema = {
             title: '翻译发行商',
             default: true
         },
+        nfo_actor_local: {
+            type: 'boolean',
+            title: '保存本地演员头像',
+            default: true
+        },
+        nfo_actor_local_root: {
+            type: 'string',
+            title: 'MDCx 影片根目录',
+            default: ''
+        },
+        nfo_actor_jellyfin_root: {
+            type: 'string',
+            title: 'Jellyfin 影片根目录',
+            default: ''
+        },
         nfo_include_new: {
             items: {
                 '$ref': '#/components/schemas/NfoInclude'

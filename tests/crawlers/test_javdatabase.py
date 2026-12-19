@@ -36,7 +36,7 @@ PAGE = """
 @pytest.mark.asyncio
 async def test_javdatabase_merge_and_nfo(monkeypatch, tmp_path):
     assert get_crawler(Website.JAVDATABASE) is JavDatabaseCrawler
-    config = Config(website_youma={Website.JAVDATABASE})
+    config = Config(website_youma={Website.JAVDATABASE}, nfo_actor_local=False)
     monkeypatch.setattr(manager, "config", config)
     client = Mock(get_text=AsyncMock(return_value=(PAGE, "")))
     provider = CrawlerProvider(config, client)

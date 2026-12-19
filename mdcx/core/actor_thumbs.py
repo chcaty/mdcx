@@ -11,9 +11,11 @@ from urllib.parse import quote, urljoin, urlsplit
 import aiofiles
 from parsel import Selector
 
+from ..config.enums import EmbyAction, ReadMode
 from ..config.manager import manager
 from ..config.resources import resources
 from ..models.log_buffer import LogBuffer
+from .local_portraits import EXTENSIONS, MAX_BYTES, existing_portrait, jellyfin_path, save_portrait
 
 KRONE = "https://krone-web.jp/model/"
 LIGHT = "https://lightpro.jp/talent/"
@@ -141,12 +143,34 @@ async def _load_index(source: str) -> dict[str, str]:
     return index
 
 
+def _local_files(folder: Path) -> dict[str, Path]:
+    index = {}
+    for file in folder.rglob("*"):
+        if file.suffix.lower() in EXTENSIONS and not file.is_symlink() and file.is_file():
+            index.setdefault(_key(file.stem), file)
+    return index
+
+
+def _trusted_portrait(url: str) -> bool:
+    # NFO 文件可能来自外部，不能按其中的任意地址发起请求。
+    return url.startswith("https://") and url.startswith(
+        (
+            f"{_repo()}/master/Content/",
+            "https://krone-web.jp/wp-content/uploads/",
+            "https://lightpro.jp/img/talent/",
+            "https://www.javdatabase.com/idolimages/thumb/",
+        )
+    )
+
+
 class ActorThumbs:
     """A scrape batch shares each directory, including failed lookups."""
 
     def __init__(self):
         self._indexes: dict[str, dict[str, str]] = {}
         self._lock = asyncio.Lock()
+        self._local_files: dict[str, Path] | None = None
+        self._downloads = asyncio.Semaphore(4)
 
     async def _index(self, source: str) -> dict[str, str]:
         async with self._lock:
@@ -169,4 +193,73 @@ class ActorThumbs:
                         break
         if result or pending:
             LogBuffer.log().write(f"\n NFO 演员头像 {len(result)}/{len(result) + len(pending)}")
+        return result
+
+    async def _download(self, folder: Path, name: str, url: str) -> Path | None:
+        if not _trusted_portrait(url):
+            return None
+        try:
+            async with self._downloads, asyncio.timeout(15):
+                content, _ = await manager.computed.async_client.get_content(url)
+            if content:
+                return await asyncio.to_thread(save_portrait, folder, name, content)
+        except Exception as exc:
+            LogBuffer.log().write(f"\n 头像下载或校验失败 {name} ({type(exc).__name__})")
+        return None
+
+    async def _local_file(self, folder: Path, name: str, supplied: str) -> Path | None:
+        found = await asyncio.to_thread(existing_portrait, folder, name)
+        if found or (manager.config.main_mode == 4 and ReadMode.READ_DOWNLOAD_AGAIN not in manager.config.read_mode):
+            return found
+        aliases = _aliases(name)
+        if EmbyAction.ACTOR_PHOTO_NET not in manager.config.emby_on:
+            library = manager.config.actor_photo_folder
+            if library and EmbyAction.ACTOR_PHOTO_LOCAL in manager.config.emby_on:
+                async with self._lock:
+                    if self._local_files is None:
+                        self._local_files = await asyncio.to_thread(_local_files, Path(library))
+                for key in aliases:
+                    file = self._local_files.get(key)
+                    if file and (await asyncio.to_thread(file.stat)).st_size <= MAX_BYTES:
+                        content = await asyncio.to_thread(file.read_bytes)
+                        return await asyncio.to_thread(save_portrait, folder, name, content)
+            return None
+
+        tried = set()
+        if supplied:
+            tried.add(supplied)
+            if image := await self._download(folder, name, supplied):
+                return image
+        for source in ("Gfriends", KRONE, LIGHT):
+            index = await self._index(source)
+            for key in aliases:
+                url = index.get(key)
+                if url and url not in tried:
+                    tried.add(url)
+                    if image := await self._download(folder, name, url):
+                        return image
+        return None
+
+    async def local(self, names: list[str], supplied: dict[str, str], output_dir: Path) -> dict[str, str]:
+        config = manager.config
+        folder = output_dir / ".actors"
+        result = {}
+        for name in dict.fromkeys(names):
+            if not name or name == config.actor_no_name:
+                continue
+            try:
+                path = await self._local_file(folder, name, supplied.get(name, ""))
+                if path:
+                    result[name] = jellyfin_path(path, config.nfo_actor_local_root, config.nfo_actor_jellyfin_root)
+                elif (
+                    config.main_mode == 4
+                    and ReadMode.READ_DOWNLOAD_AGAIN not in config.read_mode
+                    and supplied.get(name)
+                ):
+                    # 只读更新不发起网络请求，保留已填写的头像。
+                    result[name] = supplied[name]
+                else:
+                    LogBuffer.log().write(f"\n 缺少本地演员头像 {name}")
+            except Exception as exc:
+                LogBuffer.log().write(f"\n 无法保存或映射演员头像 {name} ({exc})")
         return result

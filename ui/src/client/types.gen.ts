@@ -488,6 +488,18 @@ export type Config = {
      */
     nfo_include_new?: Array<NfoInclude>;
     /**
+     * 保存本地演员头像
+     */
+    nfo_actor_local?: boolean;
+    /**
+     * MDCx 影片根目录
+     */
+    nfo_actor_local_root?: string;
+    /**
+     * Jellyfin 影片根目录
+     */
+    nfo_actor_jellyfin_root?: string;
+    /**
      * NFO标语
      */
     nfo_tagline?: string;

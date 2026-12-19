@@ -1,15 +1,19 @@
 import asyncio
 import os
+from io import BytesIO
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from lxml import etree
+from PIL import Image
 
-from mdcx.config.enums import EmbyAction, NfoInclude
+from mdcx.config.enums import EmbyAction, NfoInclude, ReadMode
 from mdcx.config.manager import manager
 from mdcx.config.models import Config
 from mdcx.config.resources import resources
 from mdcx.core.actor_thumbs import KRONE, LIGHT, ActorThumbs
+from mdcx.core.local_portraits import jellyfin_path
 from mdcx.core.nfo import get_nfo_data, write_nfo
 from mdcx.models.types import CrawlersResult, FileInfo
 
@@ -27,7 +31,9 @@ def client(monkeypatch, tmp_path):
         '<div class="name"><p class="main">南日菜乃</p></div></a>',
     }
     client = Mock(
-        get_json=AsyncMock(return_value=(tree, "")), get_text=AsyncMock(side_effect=lambda url: (pages[url], ""))
+        get_json=AsyncMock(return_value=(tree, "")),
+        get_text=AsyncMock(side_effect=lambda url: (pages[url], "")),
+        get_content=AsyncMock(return_value=(None, "not available")),
     )
     monkeypatch.setattr(manager.computed, "async_client", client)
     return client
@@ -47,6 +53,7 @@ async def test_index_shared_and_lazy(client):
 
 @pytest.mark.asyncio
 async def test_nfo_roundtrip(client, tmp_path):
+    manager.config.nfo_actor_local = False
     data = CrawlersResult.empty()
     data.number = "OAE-320"
     data.title = "Test"
@@ -110,3 +117,115 @@ async def test_optional_avatars(client, tmp_path, mode):
     assert not xml.xpath("//actor/thumb")
     assert bool(xml.xpath("//actor/name")) == (mode != "disabled")
     assert client.get_json.await_count == (1 if mode == "fail" else 0)
+
+
+def _image(fmt="JPEG"):
+    buffer = BytesIO()
+    Image.new("RGB", (64, 96), "blue").save(buffer, fmt)
+    return buffer.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_offline_nfo_and_docker_mapping(client, tmp_path):
+    client.get_content.return_value = (_image("PNG"), "")
+    data = CrawlersResult.empty()
+    data.number = "OAE-320"
+    data.actors = data.all_actors = ["瀬戸環奈"]
+    nfo = tmp_path / "电影 & Movies" / "OAE-320.nfo"
+    assert await write_nfo(FileInfo.empty(), data, nfo, nfo.parent, True)
+    portrait = nfo.parent / ".actors" / "瀬戸環奈.jpg"
+    with Image.open(portrait) as photo:
+        assert photo.format == "JPEG" and photo.size == (64, 96)
+    assert etree.parse(str(nfo)).findtext("actor/thumb") == str(portrait.absolute())
+    first = portrait.read_bytes()
+    manager.config.nfo_actor_local_root = str(tmp_path)
+    manager.config.nfo_actor_jellyfin_root = "/media/movies"
+    assert await write_nfo(FileInfo.empty(), data, nfo, nfo.parent, True)
+    path = etree.parse(str(nfo)).findtext("actor/thumb")
+    assert path == "/media/movies/电影 & Movies/.actors/瀬戸環奈.jpg"
+    assert portrait.read_bytes() == first
+    client.get_content.assert_awaited_once()
+    client.get_json.assert_awaited_once()
+    client.get_text.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_local_library_no_network(client, tmp_path):
+    manager.config.emby_on = [EmbyAction.ACTOR_PHOTO_LOCAL]
+    manager.config.actor_photo_folder = str(tmp_path / "library")
+    source = tmp_path / "library" / "group" / "Actor One.jpg"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(_image())
+    paths = await ActorThumbs().local(["Actor One"], {}, tmp_path)
+    assert Path(paths["Actor One"]).read_bytes() == source.read_bytes()
+    assert Path(paths["Actor One"]).parent == tmp_path / ".actors"
+    client.get_content.assert_not_called()
+    client.get_json.assert_not_called()
+    client.get_text.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_invalid_image_falls_back_and_replaces_corrupt_file(client, tmp_path):
+    old = tmp_path / ".actors" / "咲月ひな.jpg"
+    old.parent.mkdir()
+    old.write_bytes(b"bad")
+    client.get_content.side_effect = [(b"<html>not a photo</html>", ""), (_image(), "")]
+    links = {"咲月ひな": "https://www.javdatabase.com/idolimages/thumb/one.webp"}
+    assert await ActorThumbs().local(["咲月ひな"], links, tmp_path) == {"咲月ひな": str(old)}
+    assert old.read_bytes() == _image()
+    assert client.get_content.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_download_failure_keeps_actor_without_remote_thumb(client, tmp_path):
+    data = CrawlersResult.empty()
+    data.number = "OAE-320"
+    data.actors = data.all_actors = ["瀬戸環奈"]
+    data.actor_thumbs = {"瀬戸環奈": "https://untrusted.example/avatar"}
+    client.get_content.return_value = (b"Forbidden", "")
+    nfo = tmp_path / "movie.nfo"
+    assert await write_nfo(FileInfo.empty(), data, nfo, tmp_path, True)
+    xml = etree.parse(str(nfo))
+    assert xml.findtext("actor/name") == "瀬戸環奈"
+    assert not xml.xpath("//actor/thumb")
+    assert not (tmp_path / ".actors").exists()
+    client.get_content.assert_awaited_once()
+    assert client.get_content.await_args.args[0].startswith("https://raw.githubusercontent.com/")
+
+
+@pytest.mark.asyncio
+async def test_existing_nfo_explicit_refresh(client, tmp_path):
+    manager.config.main_mode = 4
+    url = "https://krone-web.jp/wp-content/uploads/h.jpg"
+    nfo = tmp_path / "movie.nfo"
+    nfo.write_text(
+        f"<movie><title>T</title><actor><name>咲月ひな</name><thumb>{url}</thumb></actor></movie>", encoding="utf-8"
+    )
+    data, _ = await get_nfo_data(nfo.with_suffix(".mp4"), "T38-069")
+    assert data
+    assert await write_nfo(FileInfo.empty(), data, nfo, tmp_path, True)
+    assert etree.parse(str(nfo)).findtext("actor/thumb") == url
+    client.get_content.assert_not_called()
+    manager.config.read_mode = [ReadMode.READ_DOWNLOAD_AGAIN]
+    client.get_content.return_value = (_image(), "")
+    assert await write_nfo(FileInfo.empty(), data, nfo, tmp_path, True)
+    path = etree.parse(str(nfo)).findtext("actor/thumb")
+    assert Path(path).read_bytes() == _image()
+    client.get_content.assert_awaited_once_with(url)
+
+
+@pytest.mark.asyncio
+async def test_invalid_names_cannot_escape(client, tmp_path):
+    names = ["../outside", "foo/bar", r"..\bad", "C:bad", "NUL", ".", ".."]
+    assert await ActorThumbs().local(names, {}, tmp_path) == {}
+    client.get_json.assert_not_called()
+    client.get_content.assert_not_called()
+
+
+def test_map_paths(tmp_path):
+    path = tmp_path / "film" / ".actors" / "actor.jpg"
+    assert jellyfin_path(path, str(tmp_path), r"Z:\Movies") == r"Z:\Movies\film\.actors\actor.jpg"
+    with pytest.raises(ValueError):
+        jellyfin_path(path, str(tmp_path / "other"), "/data")
+    with pytest.raises(ValueError):
+        jellyfin_path(path, str(tmp_path), "relative")

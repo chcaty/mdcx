@@ -210,7 +210,9 @@ async def write_nfo(
                 actors = [manager.config.actor_no_name]
             online = EmbyAction.ACTOR_PHOTO_NET in manager.config.emby_on
             thumbs = data.actor_thumbs.copy() if online or manager.config.main_mode == 4 else {}
-            if online and manager.config.main_mode != 4:
+            if manager.config.nfo_actor_local:
+                thumbs = await (portraits or ActorThumbs()).local(actors, thumbs, output_dir)
+            elif online and manager.config.main_mode != 4:
                 missing = [name for name in actors if name not in thumbs]
                 if missing:
                     try:

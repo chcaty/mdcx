@@ -18251,6 +18251,47 @@
                             </property>
                           </widget>
                         </item>
+                        <item row="26" column="0">
+                          <widget class="QCheckBox" name="checkBox_nfo_actor_local">
+                            <property name="text">
+                              <string>保存本地演员头像</string>
+                            </property>
+                            <property name="toolTip">
+                              <string>将头像保存到影片目录的 .actors 文件夹，NFO 只写入可用的本地图片路径。关闭后使用网络链接。</string>
+                            </property>
+                          </widget>
+                        </item>
+                        <item row="26" column="1">
+                          <layout class="QHBoxLayout" name="layout_actor_mapping">
+                            <item>
+                              <widget class="QLineEdit" name="lineEdit_nfo_actor_local_root">
+                                <property name="placeholderText">
+                                  <string>MDCx 影片根目录（选填）</string>
+                                </property>
+                                <property name="toolTip">
+                                  <string>两端路径相同时留空。路径不同时填刮削后的本地根目录，例如 D:\Movies。</string>
+                                </property>
+                              </widget>
+                            </item>
+                            <item>
+                              <widget class="QLabel" name="label_actor_mapping">
+                                <property name="text">
+                                  <string>→</string>
+                                </property>
+                              </widget>
+                            </item>
+                            <item>
+                              <widget class="QLineEdit" name="lineEdit_nfo_actor_jellyfin_root">
+                                <property name="placeholderText">
+                                  <string>Jellyfin 影片根目录（选填）</string>
+                                </property>
+                                <property name="toolTip">
+                                  <string>填同一目录在 Jellyfin 中的绝对路径，例如 /media/movies。仅影响 NFO 里的演员头像路径。</string>
+                                </property>
+                              </widget>
+                            </item>
+                          </layout>
+                        </item>
                       </layout>
                     </widget>
                     <widget class="QLabel" name="label_389">

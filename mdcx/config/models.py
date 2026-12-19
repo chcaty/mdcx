@@ -537,6 +537,9 @@ class Config(BaseModel):
     translate_config: TranslateConfig = Field(default_factory=TranslateConfig, title="翻译配置")
 
     # region: Naming and Formatting
+    nfo_actor_local: bool = Field(default=True, title="保存本地演员头像")
+    nfo_actor_local_root: str = Field(default="", title="MDCx 影片根目录")
+    nfo_actor_jellyfin_root: str = Field(default="", title="Jellyfin 影片根目录")
     nfo_include_new: list[NfoInclude] = Field(
         default_factory=lambda: [
             NfoInclude.SORTTITLE,

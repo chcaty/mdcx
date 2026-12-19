@@ -277,6 +277,9 @@ def save_config(self: "MyMAinWindow"):
     # 它们的功能已经通过新的字段配置API来实现
 
     # region nfo
+    manager.config.nfo_actor_local = get_checkbox(self.Ui.checkBox_nfo_actor_local)
+    manager.config.nfo_actor_local_root = self.Ui.lineEdit_nfo_actor_local_root.text().strip()
+    manager.config.nfo_actor_jellyfin_root = self.Ui.lineEdit_nfo_actor_jellyfin_root.text().strip()
     manager.config.nfo_include_new = get_checkboxes(
         (self.Ui.checkBox_nfo_sorttitle, NfoInclude.SORTTITLE),
         (self.Ui.checkBox_nfo_originaltitle, NfoInclude.ORIGINALTITLE),

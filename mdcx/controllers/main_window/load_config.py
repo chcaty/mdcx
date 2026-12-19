@@ -416,6 +416,9 @@ def load_config(self: "MyMAinWindow"):
         self.Ui.lineEdit_nfo_tag_actor_contains.setText("|".join(manager.config.nfo_tag_actor_contains))
 
         # 写入nfo的字段 - 新配置直接使用枚举列表，不需要版本兼容性检查
+        self.Ui.checkBox_nfo_actor_local.setChecked(manager.config.nfo_actor_local)
+        self.Ui.lineEdit_nfo_actor_local_root.setText(manager.config.nfo_actor_local_root)
+        self.Ui.lineEdit_nfo_actor_jellyfin_root.setText(manager.config.nfo_actor_jellyfin_root)
         nfo_include_new = manager.config.nfo_include_new
 
         set_checkboxes(

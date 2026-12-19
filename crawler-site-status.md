@@ -61,11 +61,18 @@ Faleno、Fantastica、GIGA、Love6、MGStage、MyWife、Prestige 等站点有明
 
 ### Jellyfin 从 NFO 读取演员头像
 
-启用写入 NFO、演员字段和网络头像来源，重新刮削时允许更新旧 NFO。检查影片目录的 NFO，每个命中的演员应在同一个 `<actor>` 中包含 `<name>` 和 `<thumb>`。保留旧 NFO 时不会补写。
+勾选写入 NFO 和演员字段。NFO 设置底部的「保存本地演员头像」默认开启。刮削时，MDCx 优先复用影片目录 `.actors` 下可解码的同名头像。缺少时，根据头像来源下载图片或从配置的本地头像库复制。成功后，演员的 `<thumb>` 指向本地文件，Jellyfin 只需对该路径有读取权限。关闭此选项可恢复原来的网络链接模式。
 
-MDCx 优先保留已获取的演员头像链接，缺少时依次按姓名和映射表别名查询 Gfriends、Krone 和 LIGHT。名录缓存保留在 userdata 目录，24 小时后尝试刷新，刷新失败时继续使用已有记录。演员未匹配时仍写入姓名。
+| MDCx 看到的影片根目录 | Jellyfin 看到的同一目录 | NFO 头像路径示例 |
+| --- | --- | --- |
+| 留空 | 留空 | 使用本机绝对路径，适合同一路径下的两个程序 |
+| `D:\Movies` | `/media/movies` | `/media/movies/OAE-320/.actors/瀬戸環奈.jpg` |
 
-头像字段保存 HTTPS 链接，Jellyfin 所在机器需要能访问图片地址。此流程无需服务器 API 密钥。已有媒体需要让 Jellyfin 重新读取更新后的 NFO，已有主图不会被强制替换。Kodi 的 `.actors` 文件夹由原有选项单独管理。
+路径映射只影响 NFO 中的头像路径，不移动影片，也不配置 Docker 挂载。对应 JSON 设置为 `nfo_actor_local`、`nfo_actor_local_root`、`nfo_actor_jellyfin_root`。如果发生目录移动或挂载路径变化，需重新写入 NFO。
+
+使用网络头像库时，MDCx 先尝试作品页提供的可信头像，再按姓名和别名查询 Gfriends、Krone 和 LIGHT。名录缓存 24 小时，刷新失败时复用已有缓存。下载或解码失败仍保留演员姓名，跳过缺失的头像。已有本地演员图库也可以作为来源，不需要 Jellyfin API 密钥。
+
+旧影片需要允许重写 NFO。使用读取模式时，同时启用「有 NFO 时更新」「重新下载」「更新 NFO」，否则旧链接可能保留。完成后让 Jellyfin 重新读取 NFO。Jellyfin 10.11.6 会[读取演员的 thumb 字段](https://github.com/jellyfin/jellyfin/blob/v10.11.6/MediaBrowser.Controller/Extensions/XmlReaderExtensions.cs#L121-L123)，[已有主图不会被强制替换](https://github.com/jellyfin/jellyfin/blob/v10.11.6/Emby.Server.Implementations/Library/LibraryManager.cs#L2878-L2886)。
 
 ## 后续复查标准
 
