@@ -11,7 +11,7 @@ from weakref import WeakValueDictionary
 from aiolimiter import AsyncLimiter
 from patchright.async_api import Error as PatchrightError
 
-from ..config.models import Language, Website
+from ..config.enums import DownloadableFile, Language, Website
 from ..gen.field_enums import CrawlerResultFields
 from ..manual import ManualConfig
 from ..models.enums import FileMode
@@ -237,6 +237,13 @@ class FileScraper:
         if not number.startswith("FA"):
             type_sites = type_sites - {Website.FANTASTICA}
 
+        if self.config.scrape_like == "speed":
+            # 速度模式只取一个站点的整份结果。分类组是集合，按标题优先级稳定排序。
+            order = self.config.get_field_config(CrawlerResultFields.TITLE).site_prority
+            candidates = dict.fromkeys([*order, *sorted(type_sites)])
+            sites = [s for s in candidates if s in type_sites and s not in (Website.VOICEAVI, Website.JAVCODEWIKI)]
+            return await self._try_single_sources(task_input, sites, speed=True)
+
         plan = {}
         for field in ManualConfig.REDUCED_FIELDS:
             config = self.config.get_field_config(field)
@@ -334,7 +341,42 @@ class FileScraper:
 
         return reduced
 
-    async def _call_specific_crawler(self, task_input: CrawlerInput, website: Website) -> CrawlersResult | None:
+    async def _try_single_sources(
+        self, task_input: CrawlerInput, sites: list[Website], *, speed: bool = False
+    ) -> CrawlersResult | None:
+        downloads = self.config.download_files
+        need_thumb = (
+            self.config.main_mode != 2
+            and DownloadableFile.IGNORE_PIC_FAIL not in downloads
+            and any(f in downloads for f in (DownloadableFile.THUMB, DownloadableFile.POSTER, DownloadableFile.FANART))
+        )
+        failures = []
+        partial = None
+        for site in sites:
+            try:
+                result = await self._call_specific_crawler(task_input, site)
+            except Exception as exc:
+                failures.append(f"{site.value}: {_failure_reason(exc)}")
+                continue
+            if speed and not result.title.strip():
+                failures.append(f"{site.value}: 未取得标题")
+                continue
+            if speed and need_thumb and not result.thumb:
+                # 若所有站点都缺图，保留首个有标题的结果，下载阶段仍可使用本地图片。
+                partial = partial or result
+                failures.append(f"{site.value}: 未取得封面地址")
+                continue
+            result.field_log = "\n".join(failures)
+            return result
+
+        summary = "\n".join(failures) or "当前分类没有可提供标题的网站"
+        if partial is not None:
+            partial.field_log = summary
+            return partial
+        LogBuffer.error().write(summary)
+        return None
+
+    async def _call_specific_crawler(self, task_input: CrawlerInput, website: Website) -> CrawlersResult:
         file_number = task_input.number
         short_number = task_input.short_number
 
@@ -347,18 +389,11 @@ class FileScraper:
         elif website == "mdtv":
             title_language = Language.ZH_CN
 
-        task_input.language = title_language
-        task_input.org_language = org_language
-        try:
-            web_data = await self._call_crawler(task_input, website)
-        except Exception as exc:
-            LogBuffer.error().write(f"{website.value}: {_failure_reason(exc)}")
-            return None
+        request = replace(task_input, language=title_language, org_language=org_language)
+        web_data = await self._call_crawler(request, website)
         web_data_json = web_data.data
         if web_data_json is None:
-            error = web_data.debug_info.error
-            LogBuffer.error().write(f"{website.value}: {_failure_reason(error) if error else '返回了空数据'}")
-            return None
+            raise web_data.debug_info.error or ValueError("返回了空数据")
 
         res = update(CrawlersResult.empty(), web_data_json)
         if res.thumb:
@@ -425,7 +460,7 @@ class FileScraper:
     ) -> CrawlersResult | None:
         async def fetch():
             if isinstance(source, Website):
-                return await self._call_specific_crawler(task, source)
+                return await self._try_single_sources(task, [source])
             return await self._call_crawlers(task, source)
 
         sites = {source} if isinstance(source, Website) else source
@@ -445,7 +480,8 @@ class FileScraper:
             (field, cfg.language, tuple(cfg.site_prority)) for field, cfg in self.config.field_configs.items()
         )
         route = source if isinstance(source, Website) else frozenset(source)
-        key = (task.number, task.short_number, task.mosaic, route, order)
+        mode = (self.config.scrape_like, self.config.main_mode, tuple(self.config.download_files))
+        key = (task.number, task.short_number, task.mosaic, route, order, mode)
         async with self._locks.setdefault(key, asyncio.Lock()):
             if key in self._cache:
                 self._cache.move_to_end(key)

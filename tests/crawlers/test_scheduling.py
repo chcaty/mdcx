@@ -1,18 +1,18 @@
 import asyncio
 from collections import Counter
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from mdcx.config.enums import Language, Website
+from mdcx.config.enums import DownloadableFile, Language, Website
 from mdcx.config.models import Config, FieldConfig
 from mdcx.core import file_crawler
 from mdcx.core.file_crawler import FileScraper
 from mdcx.gen.field_enums import CrawlerResultFields as Field
 from mdcx.models.enums import FileMode
 from mdcx.models.log_buffer import LogBuffer
-from mdcx.models.types import CrawlerDebugInfo, CrawlerResponse, CrawlerResult, CrawlTask
+from mdcx.models.types import CrawlerDebugInfo, CrawlerResponse, CrawlerResult, CrawlTask, FileInfo
 
 
 def task(number="OAE-320"):
@@ -254,3 +254,108 @@ async def test_cache_respects_priority_changes_capacity_and_batch_reset(monkeypa
     scraper.clear_cache()
     await scraper.run(task(), FileMode.Default)
     assert calls == [Website.JAVBUS] + [Website.AVWHO] * 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("strict_images", [False, True])
+async def test_speed_mode_stops_at_first_usable_title_source(strict_images):
+    calls = []
+
+    async def run(site, request):
+        calls.append(site)
+        if site == Website.AVWHO:
+            raise TimeoutError
+        if site == Website.XCITY:
+            return response(actors=["A"])
+        if site == Website.JAVBUS:
+            return response(title="First")
+        return response(title="With image", thumb="cover.jpg")
+
+    scraper = make_scraper(run, title=[Website.AVWHO, Website.XCITY, Website.JAVBUS, Website.JAV321, Website.IQQTV])
+    scraper.config.scrape_like = "speed"
+    if strict_images:
+        scraper.config.download_files = [DownloadableFile.THUMB]
+    LogBuffer.clear_task()
+    try:
+        result = await scraper.run(task(), FileMode.Default)
+        assert result and "请求超时" in result.field_log and not LogBuffer.error().get()
+        assert not result.actors
+        assert calls[:3] == [Website.AVWHO, Website.XCITY, Website.JAVBUS]
+        if strict_images:
+            assert calls[3:] == [Website.JAV321]
+            assert result.title == "With image" and result.thumb == "cover.jpg"
+        else:
+            assert len(calls) == 3
+            assert result.title == "First"
+    finally:
+        LogBuffer.clear_task()
+
+
+@pytest.mark.asyncio
+async def test_speed_does_not_pollute_field_mode_or_override_explicit_site(monkeypatch):
+    monkeypatch.setattr(file_crawler, "_SITE_INTERVAL", 0.001)
+    calls = []
+
+    async def run(site, request):
+        calls.append(site)
+        if site == Website.VOICEAVI:
+            return response(outline="summary")
+        return response(title="Title")
+
+    scraper = make_scraper(run, title=[Website.JAVBUS], outline=[Website.VOICEAVI])
+    scraper.config.scrape_like = "speed"
+    fast = await scraper.run(task(), FileMode.Default)
+    assert fast.title == "Title" and not fast.outline
+    assert calls == [Website.JAVBUS]
+    scraper.config.scrape_like = "info"
+    full = await scraper.run(task(), FileMode.Default)
+    assert full.outline == "summary" and calls.count(Website.JAVBUS) == 2
+    scraper.config.scrape_like = "single"
+    scraper.config.website_single = Website.VOICEAVI
+    single = await scraper.run(task(), FileMode.Default)
+    assert single.outline == "summary" and not single.title
+    assert calls.count(Website.VOICEAVI) == 2
+
+
+@pytest.mark.asyncio
+async def test_batch_releases_file_lock_after_failed_part_and_retries(monkeypatch, tmp_path):
+    from mdcx.core import scraper as batch
+
+    paths = [tmp_path / f"OAE-320-CD{i}.mp4" for i in (1, 2)]
+    flags = type(batch.Flags)(remain_list=paths.copy())
+    monkeypatch.setattr(batch, "Flags", flags)
+    monkeypatch.setattr(batch, "signal", Mock(stop=False))
+    monkeypatch.setattr(batch.manager, "config", Config(main_mode=1, thread_time=0))
+    monkeypatch.setattr(
+        batch,
+        "get_movie_path_setting",
+        Mock(return_value=Mock(movie_path=tmp_path, success_folder=tmp_path, failed_folder=tmp_path)),
+    )
+    monkeypatch.setattr(batch, "check_file", AsyncMock(return_value=True))
+    monkeypatch.setattr(batch, "move_file_to_failed_folder", AsyncMock(side_effect=lambda folder, path, old: path))
+
+    async def file_info(path):
+        info = FileInfo.empty()
+        info.file_path = path
+        info.number = "OAE-320"
+        info.file_show_name = path.stem
+        return info
+
+    monkeypatch.setattr(batch, "get_file_info_v2", file_info)
+    worker = batch.Scraper(Mock())
+    calls = []
+
+    async def fail(item, mode):
+        calls.append("start")
+        await asyncio.sleep(0)
+        calls.append("end")
+        LogBuffer.error().write("missing")
+        return None
+
+    monkeypatch.setattr(worker.file_scraper, "run", fail)
+    async with asyncio.timeout(2):
+        await asyncio.gather(*(worker.process_one_file((path, i, 2)) for i, path in enumerate(paths, 1)))
+    assert calls == ["start", "end", "start", "end"]
+    assert flags.failed_list == [(path, "missing") for path in paths]
+    assert not worker._file_locks
+    assert flags.scrape_done == 2 and not flags.remain_list
