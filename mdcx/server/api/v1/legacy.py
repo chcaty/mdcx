@@ -4,9 +4,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, HttpUrl
 
-from mdcx.application import create_service
 from mdcx.base.file import newtdisk_creat_symlink
-from mdcx.config.manager import manager
 from mdcx.config.models import SiteConfig, Website
 from mdcx.core.commands import UnsupportedSite
 from mdcx.server.config import SAFE_DIRS
@@ -14,20 +12,23 @@ from mdcx.tools.emby_actor_image import update_emby_actor_photo
 from mdcx.tools.emby_actor_info import show_emby_actor_list, update_emby_actor_info
 from mdcx.tools.subtitle import add_sub_for_all_video
 
-from .config import check_path_access
+from .dependencies import Scrapes, Settings
+from .utils import check_path_access
 
 router = APIRouter(prefix="/legacy", tags=["Legacy"])
 
 
 @router.post("/scrape", summary="开始刮削", operation_id="startScrape")
-async def start_scrape():
+async def start_scrape(manager: Settings, scrapes: Scrapes):
     """使用当前配置运行刮削流程, 无需额外参数"""
     try:
         errors = manager.load()
         if errors:
             raise HTTPException(status_code=500, detail=f"Configuration errors: {', '.join(errors)}")
-        create_service().start()
+        scrapes.start()
         return {"message": "Scraping started."}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -38,11 +39,11 @@ class ScrapeFileBody(BaseModel):
 
 
 @router.post("/scrape/single", summary="单文件刮削", operation_id="scrapeSingleFile")
-async def scrape_single(body: ScrapeFileBody):
+async def scrape_single(body: ScrapeFileBody, scrapes: Scrapes):
     p = Path(body.path)
     check_path_access(p, *SAFE_DIRS)
     try:
-        create_service().single(p, body.url)
+        scrapes.single(p, body.url)
         return {"message": "Single file scraping started."}
     except UnsupportedSite as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -110,7 +111,7 @@ class SetSiteUrlBody(BaseModel):
 
 
 @router.post("/sites", summary="设置网站自定义网址", operation_id="setSiteUrl")
-async def set_site_url(body: SetSiteUrlBody):
+async def set_site_url(body: SetSiteUrlBody, manager: Settings):
     """指定网站自定义网址设置"""
     try:
         manager.config.site_configs.setdefault(body.site, SiteConfig()).custom_url = body.url
@@ -120,7 +121,7 @@ async def set_site_url(body: SetSiteUrlBody):
 
 
 @router.get("/sites", summary="获取网站自定义网址", operation_id="getSiteUrls")
-async def get_site_urls() -> dict[Website, HttpUrl]:
+async def get_site_urls(manager: Settings) -> dict[Website, HttpUrl]:
     """获取网站自定义网址设置."""
     try:
         return {s: c.custom_url for s, c in manager.config.site_configs.items() if c.custom_url is not None}

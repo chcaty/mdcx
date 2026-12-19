@@ -1,6 +1,7 @@
 import json
 import os
 import os.path
+from collections.abc import Callable
 from pathlib import Path
 
 from ..consts import MAIN_PATH, MARK_FILE
@@ -10,10 +11,18 @@ from .v1 import ConfigV1, load_v1
 
 
 class ConfigManager:
-    def __init__(self):
+    def __init__(
+        self,
+        *,
+        mark_file: Path = MARK_FILE,
+        default_path: Path = MAIN_PATH / "config.json",
+        compute: Callable[[Config], Computed] = Computed,
+    ):
+        self._mark_file = mark_file
+        self._compute = compute
         self.last_migrations: list[str] = []
-        if not MARK_FILE.is_file():  # 标记文件不存在
-            self.path = MAIN_PATH / "config.json"  # 默认配置文件路径
+        if not self._mark_file.is_file():  # 标记文件不存在
+            self.path = default_path  # 默认配置文件路径
         else:
             self._path = Path(self.read_mark_file())
             self.data_folder, self.file = self._path.parent, self._path.name
@@ -34,6 +43,11 @@ class ConfigManager:
         self.write_mark_file(p)  # 更新标记文件路径
         self._path = p
 
+    def apply(self, config: Config) -> None:
+        """配置与由它派生的运行时参数同时切换。"""
+        computed = self._compute(config)
+        self.config, self.computed = config, computed
+
     def load(self) -> list[str]:
         self.last_migrations = []
         if self._path.suffix == ".ini":  # handle v1 config
@@ -41,12 +55,10 @@ class ConfigManager:
         try:
             d = json.loads(self._path.read_text(encoding="UTF-8"))
             self.last_migrations = Config.update(d)
-            self.config = Config.model_validate(d)
-            self.computed = Computed(self.config)
+            self.apply(Config.model_validate(d))
             return []
         except Exception as e:
-            self.config = Config()
-            self.computed = Computed(self.config)
+            self.apply(Config())
             msg = f" 配置文件 {self._path} 验证失败. 错误信息: \n{str(e)}"
             return msg.splitlines()
 
@@ -65,8 +77,7 @@ class ConfigManager:
         ] + errors
         config_v1 = ConfigV1(**d)
         config_v1.init()
-        self.config = config_v1.to_pydantic_model()
-        self.computed = Computed(self.config)
+        self.apply(config_v1.to_pydantic_model())
         self.save()
         return errors
 
@@ -75,7 +86,12 @@ class ConfigManager:
 
     def reset(self):
         """写入默认配置"""
-        self._path.write_text(Config().model_dump_json(indent=2), encoding="UTF-8")
+        self.write_default(self._path)
+
+    @staticmethod
+    def write_default(path: Path, *, exclusive: bool = False) -> None:
+        with path.open("x" if exclusive else "w", encoding="UTF-8") as stream:
+            stream.write(Config().model_dump_json(indent=2))
 
     def list_configs(self) -> list[str]:
         """列出配置文件夹中的所有配置文件名."""
@@ -83,22 +99,12 @@ class ConfigManager:
             return []
         return [f.name for f in self._path.parent.iterdir() if f.suffix in (".json", ".ini")]
 
-    @staticmethod
-    def write_mark_file(path: str | Path):
-        """写入 MARK_FILE"""
-        if not os.path.exists(MARK_FILE):  # 标记文件不存在
-            # 确保 MARK_FILE 所在目录存在
-            mark_dir = os.path.dirname(MARK_FILE)
-            if mark_dir:
-                os.makedirs(mark_dir, exist_ok=True)
-        with open(MARK_FILE, "w", encoding="UTF-8") as f:
-            f.write(str(path))
+    def write_mark_file(self, path: str | Path):
+        self._mark_file.parent.mkdir(parents=True, exist_ok=True)
+        self._mark_file.write_text(str(path), encoding="UTF-8")
 
-    @staticmethod
-    def read_mark_file() -> str:
-        """读取 MARK_FILE"""
-        with open(MARK_FILE, encoding="UTF-8") as f:
-            return f.read().strip()
+    def read_mark_file(self) -> str:
+        return self._mark_file.read_text(encoding="UTF-8").strip()
 
 
 manager = ConfigManager()

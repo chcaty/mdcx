@@ -4,30 +4,29 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
-from mdcx.config.manager import manager
 from mdcx.config.models import Config
-from mdcx.config.v1 import ConfigV1
 
+from .dependencies import Settings
 from .utils import check_path_access
 
 router = APIRouter(prefix="/config", tags=["配置管理"])
 
 
 @router.get("/", operation_id="getCurrentConfig", summary="获取当前配置")
-async def get_config() -> Config:
+async def get_config(manager: Settings) -> Config:
     manager.load()
     return manager.config
 
 
 @router.put("/", operation_id="updateConfig", summary="更新配置")
-async def update_config(new_config: Config) -> Config:
-    manager.config = new_config
+async def update_config(new_config: Config, manager: Settings) -> Config:
+    manager.apply(new_config)
     manager.save()
     return manager.config
 
 
 @router.delete("/", operation_id="deleteConfig", summary="删除配置文件")
-async def delete_config(name: Annotated[str, Query(description="待删除的配置文件名 (不含扩展名)")]):
+async def delete_config(manager: Settings, name: Annotated[str, Query(description="待删除的配置文件名 (不含扩展名)")]):
     if f"{name}.json" == manager.file:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="无法删除当前激活的配置文件.")
     p = Path(manager.data_folder) / f"{name}.json"
@@ -36,7 +35,7 @@ async def delete_config(name: Annotated[str, Query(description="待删除的配�
 
 
 @router.post("/reset", operation_id="resetConfig", summary="重置配置")
-async def reset_config() -> Config:
+async def reset_config(manager: Settings) -> Config:
     """将当前配置重置为默认值"""
     manager.reset()
     manager.load()
@@ -44,13 +43,14 @@ async def reset_config() -> Config:
 
 
 @router.post("/create", operation_id="createConfig", summary="创建配置文件")
-async def create_config(name: Annotated[str, Query(description="配置文件名 (不含扩展名)")]):
+async def create_config(manager: Settings, name: Annotated[str, Query(description="配置文件名 (不含扩展名)")]):
     """创建指定名称的配置文件"""
     p = Path(manager.data_folder) / f"{name}.json"
     check_path_access(p, manager.data_folder)
-    if p.exists():
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"名称为 {name} 的配置文件已存在.")
-    p.write_text(ConfigV1().format_ini(), encoding="UTF-8")
+    try:
+        manager.write_default(p, exclusive=True)
+    except FileExistsError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"名称为 {name} 的配置文件已存在.") from exc
 
 
 class ConfigSwitchResponse(BaseModel):
@@ -60,6 +60,7 @@ class ConfigSwitchResponse(BaseModel):
 
 @router.post("/switch", operation_id="switchConfig", summary="切换配置")
 async def switch_config(
+    manager: Settings,
     name: Annotated[str, Query(description="待切换的配置文件名 (不含扩展名)")],
 ) -> ConfigSwitchResponse:
     """
