@@ -9,10 +9,22 @@ import aiofiles
 import httpx
 from aiolimiter import AsyncLimiter
 from curl_cffi import AsyncSession, Response
+from curl_cffi.const import CurlECode
 from curl_cffi.requests.exceptions import ConnectionError, RequestException, Timeout
 from curl_cffi.requests.session import HttpMethod
 from curl_cffi.requests.utils import not_set
 from PIL import Image
+
+_TRANSIENT_ERRORS = {
+    CurlECode.COULDNT_RESOLVE_HOST,
+    CurlECode.COULDNT_CONNECT,
+    CurlECode.SSL_CONNECT_ERROR,
+    CurlECode.GOT_NOTHING,
+    CurlECode.SEND_ERROR,
+    CurlECode.RECV_ERROR,
+    CurlECode.HTTP2,
+    CurlECode.HTTP2_STREAM,
+}
 
 
 class AsyncWebLimiters:
@@ -108,11 +120,11 @@ class AsyncWebClient:
         try:
             u = httpx.URL(url)
             headers = self._prepare_headers(url, headers)
-            await self.limiters.get(u.host).acquire()
-            retry_count = self.retry
+            limiter = self.limiters.get(u.host)
+            retry_count = max(1, self.retry)
             error_msg = ""
             for attempt in range(retry_count):
-                # 采用保守的重试策略, 除特定状态码外不进行重试
+                await limiter.acquire()
                 retry = False
                 try:
                     resp: Response = await self.curl_session.request(
@@ -140,10 +152,12 @@ class AsyncWebClient:
                         return resp, ""
                 except Timeout:
                     error_msg = "连接超时"
-                except ConnectionError as e:
-                    error_msg = f"连接错误: {str(e)}"
+                    retry = method in ("GET", "HEAD")
                 except RequestException as e:
-                    error_msg = f"请求异常: {str(e)} {e.code}"
+                    # 只重试只读请求的临时故障，证书校验错误等直接返回。
+                    retry = method in ("GET", "HEAD") and e.code in _TRANSIENT_ERRORS
+                    kind = "连接错误" if isinstance(e, ConnectionError) else "请求异常"
+                    error_msg = f"{kind}: {e}"
                 except Exception as e:
                     error_msg = f"curl-cffi 异常: {str(e)}"
                 if not retry:
