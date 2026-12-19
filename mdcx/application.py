@@ -5,9 +5,10 @@ import traceback
 from functools import partial
 
 from . import signals
-from .base.file import check_file
+from .base.history import ScrapeHistory
+from .base.media_scan import MediaScanner
 from .config.enums import EmbyAction
-from .config.extend import deal_url, resolve_movie_paths
+from .config.extend import deal_url, resolve_movie_paths, should_clean
 from .config.manager import ConfigManager, manager
 from .config.resources import resources
 from .core.actor_thumbs import ActorThumbs
@@ -32,14 +33,16 @@ def build_scraper(request: ScrapeRequest, settings: ConfigManager = manager) -> 
     config, computed = settings.config, settings.computed
     events = signals.signal
     paths_for = partial(resolve_movie_paths, config, settings.data_folder)
+    scanner = MediaScanner(config, Flags, events, partial(should_clean, config, computed.can_clean))
+    history = ScrapeHistory(config, Flags, events, resources.u("."))
     provider = CrawlerProvider(config, computed.async_client)
     source = FileScraper(config, provider)
     actors = ActorThumbs(source.cast_photos, sources=PortraitSources(config, resources, computed.async_client))
     pipeline = FilePipeline(
         policy=FilePolicy.from_config(config),
-        check=check_file,
+        check=scanner.check,
         metadata=MovieMetadata(source, config),
-        storage=MovieStorage(config, Flags, paths_for),
+        storage=MovieStorage(config, Flags, paths_for, history),
         nfo=MovieSidecars(actors, config),
         artwork=partial(download_artwork, context=ArtworkContext(config, computed, Flags)),
     )
@@ -62,7 +65,7 @@ def build_scraper(request: ScrapeRequest, settings: ConfigManager = manager) -> 
         config=config,
         flags=Flags,
         events=events,
-        files=BatchFiles(config, paths_for, computed.escape_string_list, events.show_log_text),
+        files=BatchFiles(config, paths_for, computed.escape_string_list, events.show_log_text, scanner, history),
         after_batch=after_batch,
         retry=create_service(settings).retry,
         close=close,

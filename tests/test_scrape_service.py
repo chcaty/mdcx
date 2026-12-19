@@ -16,7 +16,7 @@ from mdcx.models.flags import _Flags
 async def test_single_selection_is_captured_per_request(tmp_path):
     submitted = []
     service = ScrapeService(submitted.append, lambda url: (url.split("/")[0], "https://" + url), {})
-    files = BatchFiles(Config(), lambda _: Mock(movie_path=tmp_path), [], Mock())
+    files = BatchFiles(Config(), lambda _: Mock(movie_path=tmp_path), [], Mock(), Mock(), Mock())
     for site, number in [("javbus", "OAE-320"), ("xcity", "T38-069")]:
         path = tmp_path / (number + ".mp4")
         path.touch()

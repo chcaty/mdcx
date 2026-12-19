@@ -76,38 +76,42 @@ def resolve_movie_paths(config: Config, data_folder: Path, file_path: Path | Non
 
 
 def need_clean(file_path: Path, file_name: str, file_ext: str) -> bool:
+    return should_clean(manager.config, manager.computed.can_clean, file_path, file_name, file_ext)
+
+
+def should_clean(config: Config, can_clean: bool, file_path: Path, file_name: str, file_ext: str) -> bool:
     # 判断文件是否需清理
-    if not manager.computed.can_clean:
+    if not can_clean:
         return False
 
     # 不清理的扩展名
-    if CleanAction.CLEAN_IGNORE_EXT in manager.config.clean_enable and file_ext in manager.config.clean_ignore_ext:
+    if CleanAction.CLEAN_IGNORE_EXT in config.clean_enable and file_ext in config.clean_ignore_ext:
         return False
 
     # 不清理的文件名包含
-    if CleanAction.CLEAN_IGNORE_CONTAINS in manager.config.clean_enable:
-        for each in manager.config.clean_ignore_contains:
+    if CleanAction.CLEAN_IGNORE_CONTAINS in config.clean_enable:
+        for each in config.clean_ignore_contains:
             if each in file_name:
                 return False
 
     # 清理的扩展名
-    if CleanAction.CLEAN_EXT in manager.config.clean_enable and file_ext in manager.config.clean_ext:
+    if CleanAction.CLEAN_EXT in config.clean_enable and file_ext in config.clean_ext:
         return True
 
     # 清理的文件名等于
-    if CleanAction.CLEAN_NAME in manager.config.clean_enable and file_name in manager.config.clean_name:
+    if CleanAction.CLEAN_NAME in config.clean_enable and file_name in config.clean_name:
         return True
 
     # 清理的文件名包含
-    if CleanAction.CLEAN_CONTAINS in manager.config.clean_enable:
-        for each in manager.config.clean_contains:
+    if CleanAction.CLEAN_CONTAINS in config.clean_enable:
+        for each in config.clean_contains:
             if each in file_name:
                 return True
 
     # 清理的文件大小<=(KB)
-    if CleanAction.CLEAN_SIZE in manager.config.clean_enable:
+    if CleanAction.CLEAN_SIZE in config.clean_enable:
         try:  # 路径太长时，此处会报错 FileNotFoundError: [WinError 3] 系统找不到指定的路径。
-            return file_path.stat().st_size <= manager.config.clean_size * 1024
+            return file_path.stat().st_size <= config.clean_size * 1024
         except Exception:
             pass
     return False

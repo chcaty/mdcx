@@ -1,6 +1,5 @@
 import asyncio
 import os
-import re
 import shutil
 import time
 import traceback
@@ -9,17 +8,25 @@ from pathlib import Path
 import aiofiles
 import aiofiles.os
 
-from ..config.enums import DownloadableFile, NoEscape, Switch
+from ..config.enums import DownloadableFile, NoEscape
 from ..config.extend import get_movie_path_setting, need_clean
 from ..config.manager import manager
-from ..config.models import CleanAction
-from ..config.resources import resources
 from ..models.enums import FileMode
 from ..models.flags import Flags
 from ..models.log_buffer import LogBuffer
 from ..signals import signal
-from ..utils import executor, get_current_time, get_used_time
+from ..utils import get_used_time
 from ..utils.file import copy_file_async, copy_file_sync, delete_file_async, delete_file_sync, move_file_async
+from .history import (
+    get_success_list as get_success_list,
+)
+from .history import (
+    save_remain_list as save_remain_list,
+)
+from .history import (
+    save_success_list as save_success_list,
+)
+from .media_scan import movie_lists as movie_lists
 
 
 async def move_other_file(number: str, folder_old_path: Path, folder_new_path: Path, file_name: str, naming_rule: str):
@@ -124,37 +131,6 @@ async def pic_some_deal(number: str, thumb_final_path: Path, fanart_final_path: 
             LogBuffer.log().write("\n 🍀 Thumb delete done!")
 
 
-async def save_success_list(old_path: Path | None = None, new_path: Path | None = None) -> None:
-    if old_path and NoEscape.RECORD_SUCCESS_FILE in manager.config.no_escape:
-        # 软硬链接时，保存原路径；否则保存新路径
-        if manager.config.soft_link != 0:
-            Flags.success_list.add(old_path)
-        elif new_path:
-            Flags.success_list.add(new_path)
-            if await aiofiles.os.path.islink(new_path):
-                Flags.success_list.add(old_path)
-                Flags.success_list.add(new_path.resolve())
-    if get_used_time(Flags.success_save_time) > 5 or not old_path:
-        Flags.success_save_time = time.time()
-        try:
-            async with aiofiles.open(resources.u("success.txt"), "w", encoding="utf-8", errors="ignore") as f:
-                await f.writelines(sorted(str(p) + "\n" for p in Flags.success_list))
-        except Exception as e:
-            signal.show_log_text(f"  Save success list Error {str(e)}\n {traceback.format_exc()}")
-        signal.view_success_file_settext.emit(f"查看 ({len(Flags.success_list)})")
-
-
-def save_remain_list() -> None:
-    """This function is intended to be sync."""
-    if Flags.can_save_remain and Switch.REMAIN_TASK in manager.config.switch_on:
-        try:
-            with open(resources.u("remain.txt"), "w", encoding="utf-8", errors="ignore") as f:
-                f.writelines(sorted(str(p) + "\n" for p in Flags.remain_list))
-                Flags.can_save_remain = False
-        except Exception as e:
-            signal.show_log_text(f"save remain list error: {str(e)}\n {traceback.format_exc()}")
-
-
 async def _clean_empty_fodlers(path: Path, file_mode: FileMode) -> None:
     start_time = time.time()
     if not manager.config.del_empty_folder or file_mode == FileMode.Again:
@@ -238,150 +214,6 @@ async def check_and_clean_files() -> None:
     )
     signal.show_log_text("================================================================================")
     signal.reset_buttons_status.emit()
-
-
-def get_success_list() -> None:
-    """This function is intended to be sync"""
-    Flags.success_save_time = time.time()
-    if os.path.isfile(resources.u("success.txt")):
-        with open(resources.u("success.txt"), encoding="utf-8", errors="ignore") as f:
-            paths = f.readlines()
-            Flags.success_list = {p for path in paths if path.strip() and (p := Path(path.strip())).suffix}
-            executor.run(save_success_list())
-    signal.view_success_file_settext.emit(f"查看 ({len(Flags.success_list)})")
-
-
-async def movie_lists(ignore_dirs: list[Path], media_type: list[str], movie_path: Path) -> list[Path]:
-    start_time = time.time()
-    total = []
-    skip_list = ["skip", ".skip", ".ignore"]
-    not_skip_success = NoEscape.SKIP_SUCCESS_FILE not in manager.config.no_escape
-
-    signal.show_traceback_log("🔎 遍历待刮削目录....")
-
-    def task():
-        i = 100
-        skip = 0
-        skip_repeat_softlink = 0
-        for root, dirs, files in movie_path.walk(top_down=True):
-            for d in dirs.copy():
-                if root / d in ignore_dirs or "behind the scenes" in d:
-                    dirs.remove(d)
-
-            # 文件夹是否存在跳过文件
-            for skip_key in skip_list:
-                if skip_key in files:
-                    dirs.clear()
-                    break
-            else:
-                # 处理文件列表
-                for f in files:
-                    file_name, file_ext = os.path.splitext(f)
-
-                    # 跳过隐藏文件、预告片、主题视频
-                    if re.search(r"^\..+", file_name):
-                        continue
-                    if "trailer." in f or "trailers." in f:
-                        continue
-                    if "theme_video." in f:
-                        continue
-
-                    # 判断清理文件
-                    path = root / f
-                    if CleanAction.AUTO_CLEAN in manager.config.clean_enable and need_clean(path, f, file_ext):
-                        result, error_info = delete_file_sync(path)
-                        if result:
-                            signal.show_log_text(f" 🗑 Clean: {path} ")
-                        else:
-                            signal.show_log_text(f" 🗑 Clean error: {error_info} ")
-                        continue
-
-                    # 添加文件
-                    temp_total = []
-                    if file_ext.lower() in media_type:
-                        if os.path.islink(path):
-                            real_path = path.readlink()
-                            # 清理失效的软链接文件
-                            if NoEscape.CHECK_SYMLINK in manager.config.no_escape and not os.path.exists(real_path):
-                                result, error_info = delete_file_sync(path)
-                                if result:
-                                    signal.show_log_text(f" 🗑 Clean dead link: {path} ")
-                                else:
-                                    signal.show_log_text(f" 🗑 Clean dead link error: {error_info} ")
-                                continue
-                            if real_path in temp_total:
-                                skip_repeat_softlink += 1
-                                delete_file_sync(path)
-                                continue
-                            else:
-                                temp_total.append(real_path)
-
-                        if path in temp_total:
-                            skip_repeat_softlink += 1
-                            continue
-                        else:
-                            temp_total.append(path)
-                        if not_skip_success or path not in Flags.success_list:
-                            total.append(path)
-                        else:
-                            skip += 1
-
-        found_count = len(total)
-        if found_count >= i:
-            i = found_count + 100
-            signal.show_traceback_log(
-                f"✅ Found ({found_count})! "
-                f"Skip successfully scraped ({skip}) repeat softlink ({skip_repeat_softlink})! "
-                f"({get_used_time(start_time)}s)... Still searching, please wait... \u3000"
-            )
-            signal.show_log_text(
-                f"    {get_current_time()} Found ({found_count})! "
-                f"Skip successfully scraped ({skip}) repeat softlink ({skip_repeat_softlink})! "
-                f"({get_used_time(start_time)}s)... Still searching, please wait... \u3000"
-            )
-        return total, skip, skip_repeat_softlink
-
-    total, skip, skip_repeat_softlink = await asyncio.to_thread(task)
-
-    total.sort()
-    signal.show_traceback_log(
-        f"🎉 Done!!! Found ({len(total)})! "
-        f"Skip successfully scraped ({skip}) repeat softlink ({skip_repeat_softlink})! "
-        f"({get_used_time(start_time)}s) \u3000"
-    )
-    signal.show_log_text(
-        f"    Done!!! Found ({len(total)})! "
-        f"Skip successfully scraped ({skip}) repeat softlink ({skip_repeat_softlink})! "
-        f"({get_used_time(start_time)}s) \u3000"
-    )
-    return total
-
-
-async def get_movie_list(file_mode: FileMode, movie_path: Path, ignore_dirs: list[Path]) -> list[Path]:
-    movie_list = []
-    if file_mode == FileMode.Default:  # 刮削默认视频目录的文件
-        if not await aiofiles.os.path.exists(movie_path):
-            signal.show_log_text("\n 🔴 Movie folder does not exist!")
-        else:
-            signal.show_log_text(f" 🖥 Movie path: {movie_path}")
-            signal.show_log_text(" 🔎 Searching all videos, Please wait...")
-            signal.set_label_file_path.emit(f"正在遍历待刮削视频目录中的所有视频，请等待...\n {movie_path}")
-            if (
-                NoEscape.FOLDER in manager.config.no_escape
-                or manager.config.main_mode == 3
-                or manager.config.main_mode == 4
-            ):
-                ignore_dirs = []
-            try:
-                # 获取所有需要刮削的影片列表
-                movie_list = await movie_lists(ignore_dirs, manager.config.media_type, movie_path)
-            except Exception:
-                signal.show_traceback_log(traceback.format_exc())
-                signal.show_log_text(traceback.format_exc())
-            count_all = len(movie_list)
-            signal.show_log_text(" 📺 Find " + str(count_all) + " movies")
-
-    return movie_list
 
 
 async def newtdisk_creat_symlink(
@@ -560,25 +392,6 @@ async def move_file_to_failed_folder(failed_folder: Path, file_path: Path, folde
     except Exception as e:
         LogBuffer.log().write(f"\n 🔴 Failed to move the file to the failed folder! \n    {str(e)}")
         return file_path
-
-
-async def check_file(file_path: Path, file_escape_size: float) -> bool:
-    if await aiofiles.os.path.islink(file_path):
-        file_path = file_path.resolve()
-        if NoEscape.CHECK_SYMLINK not in manager.config.no_escape:
-            return True
-
-    if not await aiofiles.os.path.exists(file_path):
-        LogBuffer.error().write("文件不存在")
-        return False
-    if NoEscape.NO_SKIP_SMALL_FILE not in manager.config.no_escape:
-        file_size = await aiofiles.os.path.getsize(file_path) / float(1024 * 1024)
-        if file_size < file_escape_size:
-            LogBuffer.error().write(
-                f"文件小于 {file_escape_size} MB 被过滤!（实际大小 {round(file_size, 2)} MB）已跳过刮削！"
-            )
-            return False
-    return True
 
 
 async def move_torrent(old_dir: Path, new_dir: Path, file_name: str, number: str, naming_rule: str):

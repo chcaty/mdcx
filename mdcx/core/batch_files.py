@@ -8,11 +8,11 @@ import aiofiles.os
 
 from ..base.file import (
     _clean_empty_fodlers,
-    get_movie_list,
     move_file_to_failed_folder,
     newtdisk_creat_symlink,
-    save_success_list,
 )
+from ..base.history import ScrapeHistory
+from ..base.media_scan import MediaScanner
 from ..config.enums import Switch
 from ..config.extend import MoviePathSetting
 from ..config.models import Config
@@ -28,6 +28,8 @@ class BatchFiles:
     paths_for: Callable[[Path | None], MoviePathSetting]
     escape_strings: list[str]
     log: Callable[[str], None]
+    scanner: MediaScanner
+    history: ScrapeHistory
 
     async def discover(self, request: ScrapeRequest) -> tuple[Path, list[Path]]:
         paths = self.paths_for(None)
@@ -45,7 +47,7 @@ class BatchFiles:
         if self.config.scrape_softlink_path:
             await newtdisk_creat_symlink(Switch.COPY_NETDISK_NFO in self.config.switch_on, root, paths.softlink_path)
             root = paths.softlink_path
-        return root, await get_movie_list(request.mode, root, paths.ignore_dirs)
+        return root, await self.scanner.discover(request.mode, root, paths.ignore_dirs)
 
     async def identify(self, path: Path, override: Override) -> FileInfo:
         return await get_file_info_v2(path, config=self.config, escape_strings=self.escape_strings, override=override)
@@ -54,7 +56,7 @@ class BatchFiles:
         return await move_file_to_failed_folder(self.paths_for(path).failed_folder, path, original_folder)
 
     async def flush(self) -> None:
-        await save_success_list()
+        await self.history.record()
 
     async def clean(self, root: Path, mode: FileMode) -> None:
         await _clean_empty_fodlers(root, mode)

@@ -11,8 +11,8 @@ from ..base.file import (
     move_other_file,
     move_torrent,
     newtdisk_creat_symlink,
-    save_success_list,
 )
+from ..base.history import ScrapeHistory
 from ..config.enums import Switch
 from ..config.extend import MoviePathSetting
 from ..config.models import Config
@@ -31,6 +31,7 @@ class MovieStorage:
     config: Config
     flags: _Flags
     paths_for: Callable[[Path], MoviePathSetting]
+    history: ScrapeHistory
 
     def _reserve(self, path: Path, source: Path) -> bool:
         if self.config.soft_link != 0:
@@ -107,7 +108,7 @@ class MovieStorage:
         return await move_movie(out.other, file, out.source_path, paths.video, config=self.config)
 
     async def record(self, source: Path, target: Path) -> None:
-        await save_success_list(source, target)
+        await self.history.record(source, target)
 
     async def finish(self, movie: Movie, out: Output) -> None:
         paths, other = out.paths, out.other
