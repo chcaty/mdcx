@@ -13,10 +13,8 @@ from rich.progress import Progress, SpinnerColumn, TextColumn
 from ..browser import BrowserProvider
 from ..config.manager import manager
 from ..config.models import Language, Website
-from ..crawler import Never
-from ..crawlers import get_crawler_compat
-from ..crawlers.base import GenericBaseCrawler, get_crawler
-from ..crawlers.base.compat import LegacyCrawler
+from ..crawler import CrawlerProvider
+from ..crawlers import get_crawler
 from ..manual import ManualConfig
 from ..models.types import CrawlerInput
 from ..utils import executor
@@ -89,8 +87,6 @@ def main(
 
 
 def _crawl(sites: list[Website], input: CrawlerInput, output: str | None, proxy: str | None, timeout: int, retry: int):
-    classes = [get_crawler_compat(site) for site in sites]
-
     client = AsyncWebClient(
         loop=executor._loop,
         proxy=proxy or (manager.config.proxy if manager.config.use_proxy else None),
@@ -99,26 +95,28 @@ def _crawl(sites: list[Website], input: CrawlerInput, output: str | None, proxy:
         log_fn=lambda msg: print(f"[dim][AsyncWebClient] {msg}[/dim]"),
     )
 
-    browser_provider = BrowserProvider(manager.config)
+    provider = CrawlerProvider(manager.config, client)
 
-    async def task(c: type[GenericBaseCrawler[Never]] | LegacyCrawler):
-        crawler = c(
-            client=client,
-            base_url=manager.config.get_site_url(c.site()),
-            browser=await browser_provider.get_browser(),
-        )
-        return await crawler.run(input)
+    async def task(site: Website):
+        crawler = await provider.get(site)
+        return await crawler.run(input.for_site(site))
 
-    futures = [executor.submit(task(c)) for c in classes]
-    executor.wait_all()
+    async def run_sites():
+        try:
+            return await asyncio.gather(*(task(site) for site in sites), return_exceptions=True)
+        finally:
+            try:
+                await provider.close()
+            finally:
+                await client.curl_session.close()
 
-    for i, f in enumerate(futures):
+    results = executor.run(run_sites())
+    for i, res in enumerate(results):
         print(f"\n[blue]====== Res from site: [bold]{sites[i]}[/bold] ======[/blue]")
-        if f.exception():
-            print(f"[red]错误: {f.exception()}[/red]")
+        if isinstance(res, BaseException):
+            print(f"[red]错误: {res}[/red]")
             continue
 
-        res = f.result()
         print("[bold blue]Debug Info:[/bold blue]")
         print("\t" + "\n\t".join("\n".join(res.debug_info.logs).splitlines()))
         print(f"\n[bold]耗时: {res.debug_info.execution_time:.2f} 秒[/bold]\n")
@@ -137,7 +135,7 @@ def _crawl(sites: list[Website], input: CrawlerInput, output: str | None, proxy:
                 print(f"[red]{res.debug_info.error}[/red]")
 
 
-site_help = "指定网站类型. 若未指定, 将尝试从 URL 自动检测. 若有相应 GenericBaseCrawler 实现, 将调用其 _fetch_detail 方法, 否则将直接使用 AsyncWebClient.get_text"
+site_help = "指定网站类型. 若未指定, 将尝试从 URL 自动检测. 识别到站点后将调用其详情页请求方法，否则直接请求 URL"
 
 
 @app.command()
@@ -238,9 +236,6 @@ async def _fetch_async(
             task = progress.add_task("正在获取详情页...", total=None)
             if website:
                 crawler_class = get_crawler(website)
-                if crawler_class is None:
-                    console.print(f"[red]错误: 未找到 {website.value} Crawler[/red]")
-                    exit(1)
 
                 crawler = crawler_class(
                     client=async_client,

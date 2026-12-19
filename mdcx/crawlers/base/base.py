@@ -324,7 +324,7 @@ def register_crawler(crawler_cls: type[GenericBaseCrawler[Any]]):
     crawler_registry[crawler_cls.site()] = crawler_cls
 
 
-def get_crawler(site: Website) -> type[GenericBaseCrawler[Never]] | None:
+def get_crawler(site: Website) -> type[GenericBaseCrawler[Never]]:
     """
     获取指定网站的爬虫类.
 
@@ -334,4 +334,7 @@ def get_crawler(site: Website) -> type[GenericBaseCrawler[Never]] | None:
     在应用内部, 只有 `run` 被视为公开 API 调用, `Context` 实际上是内部实现细节, 因此这种标注不会导致问题.
     在测试等情况下, 如果需要调用具有 `ctx` 参数的方法, 必须使用返回类的 `new_context` 类方法创建具体使用的泛型类并传入.
     """
-    return crawler_registry.get(site)
+    try:
+        return crawler_registry[site]
+    except KeyError as exc:
+        raise CralwerException(f"未注册站点 {site}") from exc

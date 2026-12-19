@@ -85,5 +85,3 @@ register_crawler(PrestigeCrawler)
 register_crawler(ThePornDBCrawler)
 register_crawler(VoiceAviCrawler)
 register_crawler(XcityCrawler)
-
-get_crawler_compat = get_crawler

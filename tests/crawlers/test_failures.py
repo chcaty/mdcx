@@ -5,7 +5,8 @@ import pytest
 from mdcx.config.enums import Website
 from mdcx.config.models import Config
 from mdcx.core.file_crawler import FileScraper
-from mdcx.crawlers.base.compat import LegacyCrawler
+from mdcx.crawlers.base import CralwerException
+from mdcx.crawlers.javbus import JavBusCrawler
 from mdcx.crawlers.javdb_new import JavdbCrawler
 from mdcx.models.enums import FileMode
 from mdcx.models.log_buffer import LogBuffer
@@ -15,13 +16,11 @@ from mdcx.models.types import CrawlerDebugInfo, CrawlerResponse, CrawlerResult, 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fallback", [True, False])
 async def test_auto_scrape_keeps_failure_reasons_only_when_needed(fallback):
-    async def legacy_failure(**kwargs):
-        LogBuffer.error().write("详情页 HTTP 404")
-        return {"javbus": {"jp": {"title": ""}}}
-
     async def get(site):
         if site == Website.JAVBUS:
-            return LegacyCrawler(legacy_failure, site)
+            crawler = JavBusCrawler(Mock())
+            crawler._scrape = AsyncMock(side_effect=CralwerException("详情页 HTTP 404"))
+            return crawler
         if site == Website.OFFICIAL:
             raise ValueError("前缀未配置")
         if site == Website.DMM:
