@@ -5,13 +5,11 @@ from typing import TYPE_CHECKING, Literal
 from PyQt5.QtCore import QObject, pyqtSignal
 
 from .models.types import ShowData
-from .utils import singleton
 
 if TYPE_CHECKING:
     from .server.signals import ServerSignals
 
 
-@singleton
 class Signals(QObject):
     # region signal
     log_text = pyqtSignal(str)

@@ -20,7 +20,6 @@ class FileDoneDict(TypedDict):
 class _Flags:
     # 刮削相关
     rest_time_convert: int = 0
-    rest_time_convert_: int = 0
     total_kills: int = 0
     now_kill: int = 0
     success_save_time: float = 0.0
@@ -55,7 +54,6 @@ class _Flags:
     failed_list: list[tuple[Path, str]] = field(default_factory=list)
     scrape_start_time: float = 0.0
     success_list: set[Path] = field(default_factory=set)
-    stop_other: bool = True  # 非刮削线程停止标识
 
     # show
     log_txt: Any = None  # 日志文件对象

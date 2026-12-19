@@ -7,6 +7,8 @@ from types import MappingProxyType
 from typing import NamedTuple
 
 from ..models.enums import FileMode
+from ..models.flags import _Flags
+from .control import BatchHandle
 
 
 class Override(NamedTuple):
@@ -31,26 +33,49 @@ class UnsupportedSite(ValueError):
 
 @dataclass(slots=True)
 class ScrapeService:
-    launch: Callable[[ScrapeRequest], None]
+    launch: Callable[[ScrapeRequest], BatchHandle | None]
     resolve_url: Callable[[str], tuple[str | None, str]]
     pending: dict[Path, tuple[str, str, str]]
 
-    def start(self, paths: Sequence[Path] | None = None) -> None:
-        self.launch(ScrapeRequest(paths=None if paths is None else tuple(paths)))
+    current: BatchHandle | None = field(default=None, init=False)
+    _idle: _Flags = field(default_factory=_Flags, init=False)
 
-    def single(self, path: Path, url: str) -> None:
+    @property
+    def state(self) -> _Flags:
+        return self.current.flags if self.current is not None else self._idle
+
+    def save_remaining(self) -> None:
+        if self.current is not None and not self.current.future.done():
+            self.current.history.save_remaining()
+
+    def _submit(self, request: ScrapeRequest) -> BatchHandle | None:
+        handle = self.launch(request)
+        self.current = handle
+        return handle
+
+    def start(self, paths: Sequence[Path] | None = None) -> BatchHandle | None:
+        return self._submit(ScrapeRequest(paths=None if paths is None else tuple(paths)))
+
+    def single(self, path: Path, url: str) -> BatchHandle | None:
         website, normalized = self.resolve_url(url.strip())
         if not website:
             raise UnsupportedSite("Unsupported URL")
-        self.launch(ScrapeRequest(FileMode.Single, (path,), {path: Override(url=normalized, website=website)}))
+        return self._submit(ScrapeRequest(FileMode.Single, (path,), {path: Override(url=normalized, website=website)}))
 
-    def retry(self) -> None:
+    def queue(self, path: Path, value: tuple[str, str, str]) -> None:
+        if self.current is not None and not self.current.future.done():
+            self.current.flags.again_dic[path] = value
+        else:
+            self.pending[path] = value
+            self.retry()
+
+    def retry(self) -> BatchHandle | None:
         if not self.pending:
             return
         overrides = {path: Override(*value) for path, value in self.pending.items()}
         self.pending.clear()
         try:
-            self.launch(ScrapeRequest(FileMode.Again, tuple(overrides), overrides))
+            return self._submit(ScrapeRequest(FileMode.Again, tuple(overrides), overrides))
         except Exception:
             for path, value in overrides.items():
                 self.pending.setdefault(path, value)

@@ -979,8 +979,6 @@ def load_config(self: "MyMAinWindow"):
         rest_seconds = rest_time.seconds % 60
         rest_time_str = f"{rest_hours:02d}:{rest_minutes:02d}:{rest_seconds:02d}"
         self.Ui.lineEdit_rest_time.setText(rest_time_str)
-        # 换算（秒）
-        Flags.rest_time_convert = int(rest_time.total_seconds())
 
         # 循环任务间隔时间 - 转换 timedelta 为字符串格式
         timed_interval = manager.config.timed_interval

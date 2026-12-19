@@ -1,8 +1,15 @@
 """一个批次只控制自己的根任务。调用方可以位于 GUI 线程。"""
 
 import asyncio
+from concurrent.futures import Future
+from dataclasses import dataclass
 from threading import Lock
+from typing import TYPE_CHECKING
 from uuid import uuid4
+
+if TYPE_CHECKING:
+    from ..base.history import ScrapeHistory
+    from ..models.flags import _Flags
 
 
 class BatchControl:
@@ -64,3 +71,24 @@ class BatchControl:
                     return
                 self._gate.clear()
             await self._gate.wait()
+
+
+@dataclass(frozen=True, slots=True)
+class BatchHandle:
+    control: BatchControl
+    flags: "_Flags"
+    history: "ScrapeHistory"
+    future: Future[None]
+
+    @property
+    def id(self) -> str:
+        return self.control.id
+
+    def pause(self) -> None:
+        self.control.pause()
+
+    def resume(self) -> None:
+        self.control.resume()
+
+    def cancel(self) -> None:
+        self.control.cancel()

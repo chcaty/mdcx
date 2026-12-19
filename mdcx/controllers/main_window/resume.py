@@ -4,22 +4,19 @@ from PyQt5.QtWidgets import QMessageBox
 
 from ...config.enums import Switch
 from ...config.manager import manager
-from ...config.resources import resources
 from ...core.commands import ScrapeService
-from ...models.flags import Flags
 from ...signals import signal
 from ...utils.path import is_descendant
 
 
 def get_remain_list(service: ScrapeService) -> bool:
     """This function is intended to be sync."""
-    remain_list_path = resources.u("remain.txt")
+    remain_list_path = manager.data_folder / "userdata" / "remain.txt"
     if not remain_list_path.is_file():
         return False
     remains = remain_list_path.read_text(encoding="utf-8").strip()
     remains = [p for path in remains.split("\n") if path.strip() and (p := Path(path.strip())).suffix]
-    Flags.remain_list = remains
-    if not len(Flags.remain_list) or Switch.REMAIN_TASK not in manager.config.switch_on:
+    if not len(remains) or Switch.REMAIN_TASK not in manager.config.switch_on:
         return False
     box = QMessageBox(QMessageBox.Information, "继续刮削", "上次刮削未完成，是否继续刮削剩余任务？")
     box.setStandardButtons(QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
@@ -38,7 +35,7 @@ def get_remain_list(service: ScrapeService) -> bool:
         movie_path = manager.data_folder
     movie_path = Path(movie_path)
 
-    p = Flags.remain_list[0]
+    p = remains[0]
     if not is_descendant(p, movie_path):
         box = QMessageBox(
             QMessageBox.Warning,
@@ -54,6 +51,6 @@ def get_remain_list(service: ScrapeService) -> bool:
         reply = box.exec()
         if reply == QMessageBox.No:
             return True
-    signal.show_log_text(f"🍯 🍯 🍯 NOTE: 继续刮削未完成任务！！！ 剩余未刮削文件数量（{len(Flags.remain_list)})")
-    service.start(Flags.remain_list)
+    signal.show_log_text(f"🍯 🍯 🍯 NOTE: 继续刮削未完成任务！！！ 剩余未刮削文件数量（{len(remains)})")
+    service.start(remains)
     return True

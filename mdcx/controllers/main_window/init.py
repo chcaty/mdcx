@@ -10,7 +10,6 @@ from mdcx.config.extend import get_movie_path_setting
 from mdcx.config.resources import resources
 from mdcx.consts import IS_WINDOWS
 from mdcx.manual import ManualConfig
-from mdcx.models.flags import Flags
 from mdcx.signals import signal_qt
 
 if TYPE_CHECKING:
@@ -311,9 +310,9 @@ def init_QTreeWidget(self: "MyMAinWindow"):
     except Exception:
         signal_qt.show_traceback_log(traceback.format_exc())
     signal_qt.set_main_info()
-    Flags.count_claw = 0  # 批量刮削次数
+    self.scrapes.state.count_claw = 0  # 批量刮削次数
     if self.Ui.pushButton_start_cap.text() != "开始":
-        Flags.count_claw = 1  # 批量刮削次数
+        self.scrapes.state.count_claw = 1  # 批量刮削次数
     else:
         self.label_result.emit(" 刮削中：0 成功：0 失败：0")
     self.Ui.treeWidget_number.clear()

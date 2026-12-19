@@ -6,13 +6,14 @@ from ..application import create_service
 from ..base.file import movie_lists
 from ..config.extend import get_movie_path_setting
 from ..config.manager import manager
+from ..core.commands import ScrapeService
 from ..core.file import get_file_info_v2
 from ..signals import signal
 from ..utils import split_path
 from ..utils.file import copy_file_async, move_file_async
 
 
-async def add_sub_for_all_video() -> None:
+async def add_sub_for_all_video(scrapes: ScrapeService | None = None) -> None:
     signal.change_buttons_status.emit()
     sub_add = True
     signal.show_log_text("开始检查无字幕视频并为其添加字幕！\n")
@@ -98,10 +99,9 @@ async def add_sub_for_all_video() -> None:
     signal.show_log_text(f"\nDone! \n成功添加字幕影片数量: {add_count} \n仍无字幕影片数量: {no_sub_count - add_count} ")
     signal.show_log_text("================================================================================")
     # 重新刮削新添加字幕的影片
-    list2 = list(set(new_sub_movie_list))  # 去重
-    list3 = [each for each in list2 if each.strip()]  # 去空
-    list3.sort(key=new_sub_movie_list.index)  # 排序（保持原顺序）
-    if list3 and manager.config.subtitle_add_rescrape:
+    paths = list(dict.fromkeys(new_sub_movie_list))
+    if paths and manager.config.subtitle_add_rescrape:
         signal.show_log_text("开始对新添加字幕的视频重新刮削...")
-        create_service().start(list3)
-    signal.reset_buttons_status.emit()
+        (scrapes or create_service()).start(paths)
+    else:
+        signal.reset_buttons_status.emit()

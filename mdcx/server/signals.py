@@ -24,7 +24,9 @@ class ServerSignals:
     Server端信号系统，将Qt信号转换为WebSocket消息
     """
 
-    def __init__(self):
+    def __init__(self, batch_id: str | None = None, *, loop: asyncio.AbstractEventLoop | None = None):
+        self.loop = loop
+        self.batch_id = batch_id
         self.log_lock = threading.Lock()
         self.detail_log_list = []
         self.stop = False
@@ -47,23 +49,24 @@ class ServerSignals:
         self.logs_failed_show = Signal(self._emit_logs_failed_show)
 
     def _broadcast_message(self, signal_name: str, data: Any):
-        message = WebSocketMessage(type=MessageType.QT_SINGAL, data={"name": signal_name, "data": data})
+        payload = {"name": signal_name, "data": data}
+        self._send(MessageType.QT_SINGAL, payload)
 
-        # 在异步上下文中广播消息
+    def _send(self, kind: MessageType, payload: dict[str, Any]) -> None:
+        if self.batch_id is not None:
+            payload["batch_id"] = self.batch_id
+        message = WebSocketMessage(type=kind, data=payload)
+        # WebSocket 连接由服务器事件循环持有，后台批次不直接操作连接。
+        if self.loop is not None:
+            if not self.loop.is_closed():
+                self.loop.call_soon_threadsafe(lambda: asyncio.create_task(websocket_manager.broadcast(message)))
+            return
         try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                # 如果当前线程已经有运行的事件循环，创建一个任务
-                asyncio.create_task(websocket_manager.broadcast(message))
-            else:
-                # 如果没有运行的事件循环，运行广播
-                loop.run_until_complete(websocket_manager.broadcast(message))
+            loop = asyncio.get_running_loop()
         except RuntimeError:
-            # 如果没有事件循环，创建一个新的
-            try:
-                asyncio.run(websocket_manager.broadcast(message))
-            except Exception as e:
-                print(f"Failed to broadcast message: {e}")
+            asyncio.run(websocket_manager.broadcast(message))
+        else:
+            loop.create_task(websocket_manager.broadcast(message))
 
     def _emit_log_text(self, text: str):
         """发送日志文本消息"""
@@ -97,22 +100,9 @@ class ServerSignals:
 
     def _emit_set_processbar(self, value: int):
         """发送进度条更新"""
-        # 使用WebSocket的进度消息类型
-        message = WebSocketMessage(
-            type=MessageType.PROGRESS,
-            data={"progress": value, "total": 100, "percentage": value, "description": "Processing..."},
+        self._send(
+            MessageType.PROGRESS, {"progress": value, "total": 100, "percentage": value, "description": "Processing..."}
         )
-        try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                asyncio.create_task(websocket_manager.broadcast(message))
-            else:
-                loop.run_until_complete(websocket_manager.broadcast(message))
-        except RuntimeError:
-            try:
-                asyncio.run(websocket_manager.broadcast(message))
-            except Exception as e:
-                print(f"Failed to broadcast progress: {e}")
 
     def _emit_view_failed_list_settext(self, text: str):
         """发送失败列表文本"""

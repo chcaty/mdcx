@@ -61,7 +61,14 @@ class Scraper:
                 await self.control.checkpoint()
                 if self.runtime is not None:
                     await asyncio.to_thread(self.files.history.load)
-                exit_requested = await self._run()
+                try:
+                    exit_requested = await self._run()
+                except asyncio.CancelledError:
+                    self.events.show_scrape_info("⛔️ 已手动停止！")
+                    self.events.show_log_text(
+                        f"已停止当前批次，完成 {self.flags.scrape_done}/{self.flags.total_count} 个文件"
+                    )
+                    raise
         if self.flags.again_dic:
             self.retry()
         elif exit_requested:

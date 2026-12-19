@@ -29,8 +29,6 @@ from mdcx.base.file import (
     get_success_list,
     movie_lists,
     newtdisk_creat_symlink,
-    save_remain_list,
-    save_success_list,
 )
 from mdcx.base.history import current_history
 from mdcx.base.image import add_del_extrafanart_copy
@@ -104,7 +102,7 @@ class MyMAinWindow(QMainWindow):
 
     def __init__(self, parent=None, *, scrapes: ScrapeService | None = None):
         super().__init__(parent)
-        self.scrapes = scrapes if scrapes is not None else create_service()
+        self.scrapes = scrapes if scrapes is not None else create_service(desktop=True)
 
         # region 初始化需要的变量
         self.localversion = LOCAL_VERSION  # 当前版本号
@@ -133,12 +131,13 @@ class MyMAinWindow(QMainWindow):
         self.timer_update.timeout.connect(check_version)
         self.timer_update.start(43200000)  # 设置检查间隔12小时
         self.timer_remain_task = QTimer()  # 初始化一个定时器，用于显示保存剩余任务
-        self.timer_remain_task.timeout.connect(save_remain_list)
+        self.timer_remain_task.timeout.connect(self.scrapes.save_remaining)
         self.timer_remain_task.start(1500)  # 设置间隔1.5秒
         self.atuo_scrape_count = 0  # 循环刮削次数
         # endregion
 
         # region 其它属性声明
+        self._tool_future = None
         self.threads_list: list[threading.Thread] = []  # 启动的线程列表
         self.start_click_time = 0
         self.start_click_pos: QPoint
@@ -681,57 +680,24 @@ class MyMAinWindow(QMainWindow):
             if reply != QMessageBox.Yes:
                 return
         if self.Ui.pushButton_start_cap.text() == "■ 停止":
-            executor.run(save_success_list())
-            Flags.rest_time_convert_ = Flags.rest_time_convert
-            Flags.rest_time_convert = 0
+            active = self.scrapes.current
             self.Ui.pushButton_start_cap.setText(" ■ 停止中 ")
             self.Ui.pushButton_start_cap2.setText(" ■ 停止中 ")
             signal_qt.show_scrape_info("⛔️ 刮削停止中...")
-            executor.cancel_async()  # 取消异步任务
+            if active is not None and not active.future.done():
+                active.cancel()
+                return
+            if self._tool_future is not None:
+                self._tool_future.cancel()
             t = threading.Thread(target=self._kill_threads)  # 关闭线程池
             t.start()
 
     # 显示停止信息
     def _show_stop_info(self):
         signal_qt.reset_buttons_status.emit()
-        try:
-            Flags.rest_time_convert = Flags.rest_time_convert_
-            if Flags.stop_other:
-                signal_qt.show_scrape_info("⛔️ 已手动停止！")
-                signal_qt.show_log_text(
-                    "⛔️ 已手动停止！\n================================================================================"
-                )
-                self.set_label_file_path.emit("⛔️ 已手动停止！")
-                return
-            signal_qt.exec_set_processbar.emit(0)
-            end_time = time.time()
-            used_time = str(round((end_time - Flags.start_time), 2))
-            if Flags.scrape_done:
-                average_time = str(round((end_time - Flags.start_time) / Flags.scrape_done, 2))
-            else:
-                average_time = used_time
-            signal_qt.show_scrape_info("⛔️ 刮削已手动停止！")
-            self.set_label_file_path.emit(
-                f"⛔️ 刮削已手动停止！\n   已刮削 {Flags.scrape_done} 个视频, 还剩余 {Flags.total_count - Flags.scrape_done} 个! 刮削用时 {used_time} 秒"
-            )
-            signal_qt.show_log_text(
-                f"\n ⛔️ 刮削已手动停止！\n 😊 已刮削 {Flags.scrape_done} 个视频, 还剩余 {Flags.total_count - Flags.scrape_done} 个! 刮削用时 {used_time} 秒, 停止用时 {self.stop_used_time} 秒"
-            )
-            signal_qt.show_log_text("================================================================================")
-            signal_qt.show_log_text(
-                " ⏰ Start time".ljust(13) + ": " + time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(Flags.start_time))
-            )
-            signal_qt.show_log_text(
-                " 🏁 End time".ljust(13) + ": " + time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(end_time))
-            )
-            signal_qt.show_log_text(f"{' ⏱ Used time'.ljust(13)}: {used_time}S")
-            signal_qt.show_log_text(f"{' 🍕 Per time'.ljust(13)}: {average_time}S")
-            signal_qt.show_log_text("================================================================================")
-            Flags.again_dic.clear()
-        except Exception:
-            signal_qt.show_traceback_log(traceback.format_exc())
-            signal_qt.show_log_text(traceback.format_exc())
-        print(threading.enumerate())
+        signal_qt.show_scrape_info("⛔️ 已手动停止！")
+        signal_qt.show_log_text("⛔️ 已手动停止！")
+        self.set_label_file_path.emit("⛔️ 已手动停止！")
 
     def show_stop_info_thread(
         self,
@@ -940,10 +906,8 @@ class MyMAinWindow(QMainWindow):
                 self, "输入番号重新刮削", f"文件名: {main_file_name}\n请输入番号:", text=default_text
             )
             if ok and text:
-                Flags.again_dic[file_path] = (text, "", "")
+                self.scrapes.queue(file_path, (text, "", ""))
                 signal_qt.show_scrape_info(f"💡 已添加刮削！{get_current_time()}")
-                if self.Ui.pushButton_start_cap.text() == "开始":
-                    self.scrapes.retry()
 
     def search_by_url_clicked(self):
         """
@@ -963,10 +927,8 @@ class MyMAinWindow(QMainWindow):
             if ok and text:
                 website, url = deal_url(text)
                 if website:
-                    Flags.again_dic[file_path] = ("", url, website)
+                    self.scrapes.queue(file_path, ("", url, website))
                     signal_qt.show_scrape_info(f"💡 已添加刮削！{get_current_time()}")
-                    if self.Ui.pushButton_start_cap.text() == "开始":
-                        self.scrapes.retry()
                 else:
                     signal_qt.show_scrape_info(f"💡 不支持的网站！{get_current_time()}")
 
@@ -1102,7 +1064,7 @@ class MyMAinWindow(QMainWindow):
     # 主界面左下角显示信息
     def show_scrape_info(self, before_info=""):
         try:
-            if Flags.file_mode == FileMode.Single:
+            if self.scrapes.state.file_mode == FileMode.Single:
                 scrape_info = f"💡 单文件刮削\n💠 {Flags.main_mode_text} · {self.Ui.comboBox_website_all.currentText()}"
             else:
                 scrape_info = f"💠 {Flags.main_mode_text} · {Flags.scrape_like_text}"
@@ -1207,13 +1169,13 @@ class MyMAinWindow(QMainWindow):
 
     # 日志页点一键刮削失败列表
     def pushButton_scraper_failed_list_clicked(self):
-        if len(Flags.failed_list) and self.Ui.pushButton_start_cap.text() == "开始":
-            self.scrapes.start([s[0] for s in Flags.failed_list])
+        if len(self.scrapes.state.failed_list) and self.Ui.pushButton_start_cap.text() == "开始":
+            self.scrapes.start([s[0] for s in self.scrapes.state.failed_list])
             self.show_hide_failed_list(False)
 
     # 日志页点另存失败列表
     def pushButton_save_failed_list_clicked(self):
-        if len(Flags.failed_list):
+        if len(self.scrapes.state.failed_list):
             log_name = "failed_" + time.strftime("%Y-%m-%d-%H-%M-%S", time.localtime()) + ".txt"
             log_name = get_movie_path_setting().movie_path / log_name
             filename, filetype = QFileDialog.getSaveFileName(
@@ -1277,7 +1239,7 @@ class MyMAinWindow(QMainWindow):
             self.pushButton_show_log_clicked()  # 点击按钮后跳转到日志页面
             if self.Ui.lineEdit_actors_name.text() != manager.config.actors_name:  # 保存配置
                 self.pushButton_save_config_clicked()
-            executor.submit(check_missing_number(False))
+            self._tool_future = executor.submit(check_missing_number(False))
 
     # 工具页面本地资源库点选择目录
     def pushButton_select_local_library_clicked(self):
@@ -1318,7 +1280,7 @@ class MyMAinWindow(QMainWindow):
             self.pushButton_save_config_clicked()
 
         try:
-            executor.submit(newtdisk_creat_symlink(self.Ui.checkBox_copy_netdisk_nfo.isChecked()))
+            self._tool_future = executor.submit(newtdisk_creat_symlink(self.Ui.checkBox_copy_netdisk_nfo.isChecked()))
         except Exception:
             signal_qt.show_traceback_log(traceback.format_exc())
             signal_qt.show_log_text(traceback.format_exc())
@@ -1336,7 +1298,7 @@ class MyMAinWindow(QMainWindow):
             or self.Ui.lineEdit_local_library_path.text() != manager.config.local_library
         ):
             self.pushButton_save_config_clicked()
-        executor.submit(check_missing_number(True))
+        self._tool_future = executor.submit(check_missing_number(True))
 
     # 工具-单文件刮削
     def pushButton_select_file_clicked(self):
@@ -1661,7 +1623,7 @@ class MyMAinWindow(QMainWindow):
             self.pushButton_save_config_clicked()
         self.pushButton_show_log_clicked()
         try:
-            executor.submit(check_and_clean_files())
+            self._tool_future = executor.submit(check_and_clean_files())
         except Exception:
             signal_qt.show_traceback_log(traceback.format_exc())
             signal_qt.show_log_text(traceback.format_exc())
@@ -1670,7 +1632,7 @@ class MyMAinWindow(QMainWindow):
     def pushButton_add_sub_for_all_video_clicked(self):
         self.pushButton_show_log_clicked()  # 点按钮后跳转到日志页面
         try:
-            executor.submit(add_sub_for_all_video())
+            self._tool_future = executor.submit(add_sub_for_all_video(self.scrapes))
         except Exception:
             signal_qt.show_traceback_log(traceback.format_exc())
             signal_qt.show_log_text(traceback.format_exc())
@@ -1680,14 +1642,14 @@ class MyMAinWindow(QMainWindow):
     def pushButton_add_all_extras_clicked(self):
         self.pushButton_show_log_clicked()  # 点按钮后跳转到日志页面
         try:
-            executor.submit(add_del_extras("add"))
+            self._tool_future = executor.submit(add_del_extras("add"))
         except Exception:
             signal_qt.show_log_text(traceback.format_exc())
 
     def pushButton_del_all_extras_clicked(self):
         self.pushButton_show_log_clicked()  # 点按钮后跳转到日志页面
         try:
-            executor.submit(add_del_extras("del"))
+            self._tool_future = executor.submit(add_del_extras("del"))
         except Exception:
             signal_qt.show_log_text(traceback.format_exc())
 
@@ -1696,7 +1658,7 @@ class MyMAinWindow(QMainWindow):
         self.pushButton_show_log_clicked()  # 点按钮后跳转到日志页面
         self.pushButton_save_config_clicked()
         try:
-            executor.submit(add_del_extrafanart_copy("add"))
+            self._tool_future = executor.submit(add_del_extrafanart_copy("add"))
         except Exception:
             signal_qt.show_log_text(traceback.format_exc())
 
@@ -1704,7 +1666,7 @@ class MyMAinWindow(QMainWindow):
         self.pushButton_show_log_clicked()  # 点按钮后跳转到日志页面
         self.pushButton_save_config_clicked()
         try:
-            executor.submit(add_del_extrafanart_copy("del"))
+            self._tool_future = executor.submit(add_del_extrafanart_copy("del"))
         except Exception:
             signal_qt.show_log_text(traceback.format_exc())
 
@@ -1712,14 +1674,14 @@ class MyMAinWindow(QMainWindow):
     def pushButton_add_all_theme_videos_clicked(self):
         self.pushButton_show_log_clicked()  # 点按钮后跳转到日志页面
         try:
-            executor.submit(add_del_theme_videos("add"))
+            self._tool_future = executor.submit(add_del_theme_videos("add"))
         except Exception:
             signal_qt.show_log_text(traceback.format_exc())
 
     def pushButton_del_all_theme_videos_clicked(self):
         self.pushButton_show_log_clicked()  # 点按钮后跳转到日志页面
         try:
-            executor.submit(add_del_theme_videos("del"))
+            self._tool_future = executor.submit(add_del_theme_videos("del"))
         except Exception:
             signal_qt.show_log_text(traceback.format_exc())
 
@@ -1731,7 +1693,7 @@ class MyMAinWindow(QMainWindow):
         self.pushButton_save_config_clicked()
         self.pushButton_show_log_clicked()  # 点按钮后跳转到日志页面
         try:
-            executor.submit(update_emby_actor_info())
+            self._tool_future = executor.submit(update_emby_actor_info())
         except Exception:
             signal_qt.show_log_text(traceback.format_exc())
 
@@ -1740,7 +1702,7 @@ class MyMAinWindow(QMainWindow):
         self.pushButton_save_config_clicked()
         self.pushButton_show_log_clicked()  # 点按钮后跳转到日志页面
         try:
-            executor.submit(update_emby_actor_photo())
+            self._tool_future = executor.submit(update_emby_actor_photo())
         except Exception:
             signal_qt.show_log_text(traceback.format_exc())
 
@@ -1749,7 +1711,7 @@ class MyMAinWindow(QMainWindow):
         self.pushButton_save_config_clicked()
         self.pushButton_show_log_clicked()  # 点按钮后跳转到日志页面
         try:
-            executor.submit(creat_kodi_actors(True))
+            self._tool_future = executor.submit(creat_kodi_actors(True))
         except Exception:
             signal_qt.show_log_text(traceback.format_exc())
 
@@ -1757,7 +1719,7 @@ class MyMAinWindow(QMainWindow):
     def pushButton_del_actor_folder_clicked(self):
         self.pushButton_show_log_clicked()  # 点按钮后跳转到日志页面
         try:
-            executor.submit(creat_kodi_actors(False))
+            self._tool_future = executor.submit(creat_kodi_actors(False))
         except Exception:
             signal_qt.show_log_text(traceback.format_exc())
 
@@ -1765,7 +1727,7 @@ class MyMAinWindow(QMainWindow):
     def pushButton_show_pic_actor_clicked(self):
         self.pushButton_show_log_clicked()  # 点按钮后跳转到日志页面
         try:
-            executor.submit(show_emby_actor_list(self.Ui.comboBox_pic_actor.currentIndex()))
+            self._tool_future = executor.submit(show_emby_actor_list(self.Ui.comboBox_pic_actor.currentIndex()))
         except Exception:
             signal_qt.show_log_text(traceback.format_exc())
 
@@ -2230,7 +2192,6 @@ class MyMAinWindow(QMainWindow):
         return
 
     def change_buttons_status(self):
-        Flags.stop_other = True
         self.Ui.pushButton_start_cap.setText("■ 停止")
         self.Ui.pushButton_start_cap2.setText("■ 停止")
         self.Ui.pushButton_select_media_folder.setVisible(False)
@@ -2295,10 +2256,11 @@ class MyMAinWindow(QMainWindow):
         self.Ui.pushButton_start_cap2.setStyleSheet(
             "QPushButton#pushButton_start_cap2{color: white;background-color:#4C6EFF;}QPushButton:hover#pushButton_start_cap2{color: white;background-color: rgba(76,110,255,240)}QPushButton:pressed#pushButton_start_cap2{color: white;background-color:#4C6EE0}"
         )
-        Flags.file_mode = FileMode.Default
         self.threads_list = []
-        if len(Flags.failed_list):
-            self.Ui.pushButton_scraper_failed_list.setText(f"一键重新刮削当前 {len(Flags.failed_list)} 个失败文件")
+        if len(self.scrapes.state.failed_list):
+            self.Ui.pushButton_scraper_failed_list.setText(
+                f"一键重新刮削当前 {len(self.scrapes.state.failed_list)} 个失败文件"
+            )
         else:
             self.Ui.pushButton_scraper_failed_list.setText("当有失败任务时，点击可以一键刮削当前失败列表")
 
@@ -2313,9 +2275,10 @@ class MyMAinWindow(QMainWindow):
             signal_qt.show_log_text(
                 f"\n\n 🍔 已启用「循环刮削」！间隔时间：{timed_interval}！即将开始第 {self.atuo_scrape_count} 次循环刮削！"
             )
-            if Flags.scrape_start_time:
+            if self.scrapes.state.scrape_start_time:
                 signal_qt.show_log_text(
-                    " ⏰ 上次刮削时间: " + time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(Flags.scrape_start_time))
+                    " ⏰ 上次刮削时间: "
+                    + time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.scrapes.state.scrape_start_time))
                 )
             self.scrapes.start()
 
