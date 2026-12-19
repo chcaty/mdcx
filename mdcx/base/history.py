@@ -9,11 +9,9 @@ import aiofiles
 import aiofiles.os
 
 from ..config.enums import NoEscape, Switch
-from ..config.manager import manager
 from ..config.models import Config
-from ..config.resources import resources
-from ..models.flags import Flags, _Flags
-from ..signals import signal
+from ..models.flags import _Flags
+from ..runtime import current_runtime
 from ..utils import executor, get_used_time
 
 if TYPE_CHECKING:
@@ -69,7 +67,8 @@ class ScrapeHistory:
 
 
 def current_history() -> ScrapeHistory:
-    return ScrapeHistory(manager.config, Flags, signal, resources.u("."))
+    runtime = current_runtime()
+    return ScrapeHistory(runtime.config, runtime.flags, runtime.events, runtime.resources.u("."))
 
 
 async def save_success_list(old_path: Path | None = None, new_path: Path | None = None) -> None:

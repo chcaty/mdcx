@@ -12,20 +12,20 @@ from PIL import Image
 
 from ..base.image import add_mark_thread
 from ..config.enums import DownloadableFile, MarkType
-from ..config.manager import manager
 from ..models.log_buffer import LogBuffer
 from ..models.types import CrawlersResult, FileInfo, OtherInfo
-from ..signals import signal
+from ..runtime import current_events, current_runtime
 from ..utils import executor, get_used_time
 from ..utils.file import check_pic_async, copy_file_sync, delete_file_sync
 
 
 async def add_mark(json_data: OtherInfo, file_info: FileInfo, mosaic: str):
+    runtime = current_runtime()
     poster_marked = json_data.poster_marked
     thumb_marked = json_data.thumb_marked
     fanart_marked = json_data.fanart_marked
-    download_files = manager.config.download_files
-    mark_type = manager.config.mark_type
+    download_files = runtime.config.download_files
+    mark_type = runtime.config.mark_type
     has_sub = file_info.has_sub
     definition = file_info.definition
     mark_list = []
@@ -54,14 +54,14 @@ async def add_mark(json_data: OtherInfo, file_info: FileInfo, mosaic: str):
         mark_list.append("无码")
 
     if mark_list:
-        download_files = manager.config.download_files
+        download_files = runtime.config.download_files
         mark_show_type = ",".join(mark_list)
         poster_path = json_data.poster_path
         thumb_path = json_data.thumb_path
         fanart_path = json_data.fanart_path
 
         if (
-            manager.config.thumb_mark == 1
+            runtime.config.thumb_mark == 1
             and DownloadableFile.THUMB in download_files
             and thumb_path
             and not thumb_marked
@@ -69,7 +69,7 @@ async def add_mark(json_data: OtherInfo, file_info: FileInfo, mosaic: str):
             await add_mark_thread(thumb_path, mark_list)
             LogBuffer.log().write(f"\n 🍀 Thumb add watermark: {mark_show_type}!")
         if (
-            manager.config.poster_mark == 1
+            runtime.config.poster_mark == 1
             and DownloadableFile.POSTER in download_files
             and poster_path
             and not poster_marked
@@ -77,7 +77,7 @@ async def add_mark(json_data: OtherInfo, file_info: FileInfo, mosaic: str):
             await add_mark_thread(poster_path, mark_list)
             LogBuffer.log().write(f"\n 🍀 Poster add watermark: {mark_show_type}!")
         if (
-            manager.config.fanart_mark == 1
+            runtime.config.fanart_mark == 1
             and DownloadableFile.FANART in download_files
             and fanart_path
             and not fanart_marked
@@ -87,6 +87,7 @@ async def add_mark(json_data: OtherInfo, file_info: FileInfo, mosaic: str):
 
 
 def cut_thumb_to_poster(json_data: CrawlersResult, thumb_path: Path, poster_path: Path, image_cut):
+    events = current_events()
     start_time = time.time()
     if os.path.exists(poster_path):
         delete_file_sync(poster_path)
@@ -154,8 +155,8 @@ def cut_thumb_to_poster(json_data: CrawlersResult, thumb_path: Path, poster_path
         LogBuffer.log().write(
             f"\n 🥺 Poster failed! ({json_data.poster_from})({get_used_time(start_time)}s)\n    {str(e)}"
         )
-        signal.show_traceback_log(traceback.format_exc())
-        signal.show_log_text(f"{traceback.format_exc()}\n Pic: {thumb_path}")
+        events.show_traceback_log(traceback.format_exc())
+        events.show_log_text(f"{traceback.format_exc()}\n Pic: {thumb_path}")
         return False
     finally:
         if img_new_png:

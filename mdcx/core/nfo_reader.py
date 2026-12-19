@@ -9,21 +9,20 @@ from ..config.enums import (
     Language,
     ReadMode,
 )
-from ..config.manager import manager
 from ..config.models import Config
 from ..gen.field_enums import CrawlerResultFields
 from ..manual import ManualConfig
 from ..models.log_buffer import LogBuffer
 from ..models.types import CrawlersResult, OtherInfo
 from ..number import get_number_letters
-from ..signals import signal
+from ..runtime import current_runtime
 from ..utils.language import is_japanese
 
 
 async def restore_missing_outline(data: CrawlersResult, video: Path, *, config: Config | None = None) -> None:
     """仅从同名且明确标注相同番号的 NFO 恢复简介，不采用其它外部字段。"""
     if config is None:
-        config = manager.config
+        config = current_runtime().config
     if data.outline or not data.number or not config.get_field_config(CrawlerResultFields.OUTLINE).site_prority:
         return
     if data.originalplot:
@@ -59,8 +58,9 @@ async def restore_missing_outline(data: CrawlersResult, video: Path, *, config: 
 async def get_nfo_data(
     file_path: Path, movie_number: str, *, config: Config | None = None
 ) -> tuple[CrawlersResult | None, OtherInfo | None]:
+    deps = current_runtime()
     if config is None:
-        config = manager.config
+        config = deps.config
     local_nfo_path = file_path.with_suffix(".nfo")
     local_nfo_name = local_nfo_path.name
     file_folder = file_path.parent
@@ -258,5 +258,5 @@ async def get_nfo_data(
     info.thumb_path = thumb_path
     info.fanart_path = fanart_path
     LogBuffer.log().write(f"\n 📄 [NFO] {local_nfo_name}")
-    signal.show_traceback_log(f"{number} {json_data.mosaic}")
+    deps.events.show_traceback_log(f"{number} {json_data.mosaic}")
     return json_data, info

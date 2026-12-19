@@ -9,10 +9,8 @@ from PIL import Image
 
 from ..config.enums import DownloadableFile, KeepableFile
 from ..config.extend import get_movie_path_setting
-from ..config.manager import manager
-from ..config.resources import resources
 from ..models.log_buffer import LogBuffer
-from ..signals import signal
+from ..runtime import current_runtime
 from ..utils.file import check_pic_async, move_file_async
 from .file import movie_lists
 
@@ -71,7 +69,7 @@ def sync_stills(folder: Path, destination: Path, *, numbered: bool, remove: bool
 
 
 async def extrafanart_copy2(folder_path: Path):
-    config = manager.config
+    config = current_runtime().config
     if DownloadableFile.EXTRAFANART_COPY not in config.download_files:
         return
     dest = folder_path / config.extrafanart_folder
@@ -82,7 +80,7 @@ async def extrafanart_copy2(folder_path: Path):
 
 
 async def extrafanart_extras_copy(folder_path: Path):
-    if DownloadableFile.EXTRAFANART_EXTRAS not in manager.config.download_files:
+    if DownloadableFile.EXTRAFANART_EXTRAS not in current_runtime().config.download_files:
         return True
     if not await aiofiles.os.path.exists(folder_path / "extrafanart"):
         return False
@@ -93,23 +91,24 @@ async def extrafanart_extras_copy(folder_path: Path):
 
 async def _add_to_pic(pic_path: Path, img_pic: Image.Image, mark_size: int, count: int, mark_name: str):
     # 获取水印图片，生成水印
-    mark_fixed = manager.config.mark_fixed
-    mark_pos_corner = manager.config.mark_pos_corner
+    runtime = current_runtime()
+    mark_fixed = runtime.config.mark_fixed
+    mark_pos_corner = runtime.config.mark_pos_corner
     mark_pic_path = ""
     if mark_name == "4K":
-        mark_pic_path = resources.icon_4k_path
+        mark_pic_path = runtime.resources.icon_4k_path
     elif mark_name == "8K":
-        mark_pic_path = resources.icon_8k_path
+        mark_pic_path = runtime.resources.icon_8k_path
     elif mark_name == "字幕":
-        mark_pic_path = resources.icon_sub_path
+        mark_pic_path = runtime.resources.icon_sub_path
     elif mark_name == "有码":
-        mark_pic_path = resources.icon_youma_path
+        mark_pic_path = runtime.resources.icon_youma_path
     elif mark_name == "破解":
-        mark_pic_path = resources.icon_umr_path
+        mark_pic_path = runtime.resources.icon_umr_path
     elif mark_name == "流出":
-        mark_pic_path = resources.icon_leak_path
+        mark_pic_path = runtime.resources.icon_leak_path
     elif mark_name == "无码":
-        mark_pic_path = resources.icon_wuma_path
+        mark_pic_path = runtime.resources.icon_wuma_path
 
     if mark_pic_path:
         try:
@@ -119,7 +118,7 @@ async def _add_to_pic(pic_path: Path, img_pic: Image.Image, mark_size: int, coun
             scroll_width = int(scroll_high * img_subt.width / img_subt.height)
             img_subt = img_subt.resize((scroll_width, scroll_high), resample=Image.Resampling.LANCZOS)
         except Exception:
-            signal.show_log_text(f"{traceback.format_exc()}\n Open Pic: {mark_pic_path}")
+            runtime.events.show_log_text(f"{traceback.format_exc()}\n Open Pic: {mark_pic_path}")
             print(traceback.format_exc())
             return
         r, g, b, a = img_subt.split()  # 获取颜色通道, 保持png的透明性
@@ -162,31 +161,32 @@ async def _add_to_pic(pic_path: Path, img_pic: Image.Image, mark_size: int, coun
         try:  # 图片如果下载不完整时，这里会崩溃，跳过
             img_pic.paste(img_subt, mark_postion, mask=a)
         except Exception:
-            signal.show_log_text(traceback.format_exc())
+            runtime.events.show_log_text(traceback.format_exc())
         img_pic = img_pic.convert("RGB")
         temp_pic_path = pic_path.with_suffix(".[MARK].jpg")
         try:
             img_pic.load()
             img_pic.save(temp_pic_path, quality=95, subsampling=0)
         except Exception:
-            signal.show_log_text(traceback.format_exc())
+            runtime.events.show_log_text(traceback.format_exc())
         img_subt.close()
         if await check_pic_async(temp_pic_path):
             await move_file_async(temp_pic_path, pic_path)
 
 
 async def add_mark_thread(pic_path: Path, mark_list: list[str]):
-    mark_size = manager.config.mark_size
-    mark_fixed = manager.config.mark_fixed
-    mark_pos = manager.config.mark_pos
-    mark_pos_hd = manager.config.mark_pos_hd
-    mark_pos_sub = manager.config.mark_pos_sub
-    mark_pos_mosaic = manager.config.mark_pos_mosaic
-    mark_pos_corner = manager.config.mark_pos_corner
+    runtime = current_runtime()
+    mark_size = runtime.config.mark_size
+    mark_fixed = runtime.config.mark_fixed
+    mark_pos = runtime.config.mark_pos
+    mark_pos_hd = runtime.config.mark_pos_hd
+    mark_pos_sub = runtime.config.mark_pos_sub
+    mark_pos_mosaic = runtime.config.mark_pos_mosaic
+    mark_pos_corner = runtime.config.mark_pos_corner
     try:
         img_pic = Image.open(pic_path)
     except Exception:
-        signal.show_log_text(f"{traceback.format_exc()}\n Open Pic: {pic_path}")
+        runtime.events.show_log_text(f"{traceback.format_exc()}\n Open Pic: {pic_path}")
         return
 
     if mark_fixed == "corner":
@@ -224,13 +224,14 @@ async def add_mark_thread(pic_path: Path, mark_list: list[str]):
 
 
 async def add_del_extrafanart_copy(mode: str) -> None:
-    signal.show_log_text(f"Start {mode} extrafanart copy! \n")
+    runtime = current_runtime()
+    runtime.events.show_log_text(f"Start {mode} extrafanart copy! \n")
 
     path_settings = get_movie_path_setting()
     movie_path = path_settings.movie_path
     extrafanart_folder = path_settings.extrafanart_folder
-    signal.show_log_text(f" 🖥 Movie path: {movie_path} \n 🔎 Checking all videos, Please wait...")
-    movie_type = manager.config.media_type
+    runtime.events.show_log_text(f" 🖥 Movie path: {movie_path} \n 🔎 Checking all videos, Please wait...")
+    movie_type = runtime.config.media_type
     movie_list = await movie_lists([], movie_type, movie_path)  # 获取所有需要刮削的影片列表
 
     extrafanart_folder_path_list = []
@@ -247,8 +248,8 @@ async def add_del_extrafanart_copy(mode: str) -> None:
         dest = each / extrafanart_folder
         changed = await asyncio.to_thread(sync_stills, each, dest, numbered=True, remove=mode != "add")
         if changed:
-            signal.show_log_text(f" {count} {mode}: {dest} ({changed})")
+            runtime.events.show_log_text(f" {count} {mode}: {dest} ({changed})")
             new_count += 1
 
-    signal.show_log_text(f"\nDone! \n Total: {total_count}  {mode} copy: {new_count} ")
-    signal.show_log_text("================================================================================")
+    runtime.events.show_log_text(f"\nDone! \n Total: {total_count}  {mode} copy: {new_count} ")
+    runtime.events.show_log_text("================================================================================")

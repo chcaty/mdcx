@@ -4,12 +4,11 @@ from ..config.enums import (
     EmbyAction,
     NfoInclude,
 )
-from ..config.manager import manager
 from ..config.models import Config
-from ..config.resources import resources
 from ..gen.field_enums import CrawlerResultFields
 from ..models.log_buffer import LogBuffer
 from ..models.types import CrawlersResult
+from ..runtime import current_runtime
 from .actor_thumbs import ActorThumbs
 from .portrait_sources import PortraitSources
 
@@ -21,7 +20,7 @@ def _nfo_actors(data: CrawlersResult, config: Config) -> list[str]:
 
 def missing_nfo_fields(data: CrawlersResult, photos: dict[str, str], *, config: Config | None = None) -> list[str]:
     if config is None:
-        config = manager.config
+        config = current_runtime().config
     fields = config.nfo_include_new
     missing = []
     if (
@@ -49,8 +48,9 @@ async def prepare_actor_thumbs(
     *,
     config: Config | None = None,
 ) -> dict[str, str]:
+    deps = current_runtime()
     if config is None:
-        config = manager.config
+        config = deps.config
     if NfoInclude.ACTOR not in config.nfo_include_new:
         return {}
     actors = _nfo_actors(data, config)
@@ -58,7 +58,7 @@ async def prepare_actor_thumbs(
     thumbs = data.actor_thumbs.copy() if online or config.main_mode == 4 else {}
     try:
         if portraits is None:
-            portraits = ActorThumbs(sources=PortraitSources(config, resources, manager.computed.async_client))
+            portraits = ActorThumbs(sources=PortraitSources(config, deps.resources, deps.computed.async_client))
         if config.nfo_actor_local:
             return await portraits.local(actors, thumbs, output_dir, source_dir=source_dir, movie=data)
         if online and config.main_mode != 4:

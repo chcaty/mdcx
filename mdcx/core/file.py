@@ -9,7 +9,7 @@ from ..config.models import Config
 from ..consts import IS_MAC, IS_WINDOWS
 from ..models.log_buffer import LogBuffer
 from ..models.types import BaseCrawlerResult, FileInfo, OtherInfo
-from ..signals import signal
+from ..runtime import current_events
 from ..utils import split_path
 from ..utils.file import delete_file_async, move_file_async
 from .file_info import get_file_info_v2 as get_file_info_v2
@@ -90,6 +90,7 @@ async def move_movie(
     other: OtherInfo, file_info: FileInfo, file_path: Path, file_new_path: Path, *, config: Config
 ) -> bool:
     # 明确不需要移动的，直接返回
+    events = current_events()
     if other.dont_move_movie:
         LogBuffer.log().write(f"\n 🍀 Movie done! \n 🙉 [Movie] {file_path}")
         return True
@@ -120,8 +121,8 @@ async def move_movie(
                 )
             else:
                 LogBuffer.log().write(f"\n 🔴 创建软链接失败\n{str(e)}\n 🙉 [Movie] {raw}")
-            signal.show_traceback_log(traceback.format_exc())
-            signal.show_log_text(traceback.format_exc())
+            events.show_traceback_log(traceback.format_exc())
+            events.show_log_text(traceback.format_exc())
             return False
 
     # 硬链接模式开时，创建硬链接
@@ -147,8 +148,8 @@ async def move_movie(
                     f"如要跨卷可以尝试软链接模式.\n{str(e)} "
                 )
             LogBuffer.error().write("创建硬链接失败")
-            signal.show_traceback_log(traceback.format_exc())
-            signal.show_log_text(traceback.format_exc())
+            events.show_traceback_log(traceback.format_exc())
+            events.show_log_text(traceback.format_exc())
             return False
 
     # 其他情况，就移动文件

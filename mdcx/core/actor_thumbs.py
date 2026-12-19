@@ -7,11 +7,10 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
 from ..config.enums import EmbyAction, ReadMode
-from ..config.manager import manager
-from ..config.resources import resources
 from ..crawlers.javdatabase import profile_for_thumb, profile_japanese_name
 from ..models.log_buffer import LogBuffer
 from ..models.types import CrawlersResult
+from ..runtime import current_runtime
 from .local_portraits import EXTENSIONS, MAX_BYTES, existing_portrait, jellyfin_path, save_portrait
 from .portrait_sources import KRONE, LIGHT, PortraitSources, _key
 
@@ -33,11 +32,10 @@ class ActorThumbs:
         *,
         sources: PortraitSources | None = None,
     ):
-        self.sources = (
-            sources
-            if sources is not None
-            else PortraitSources(manager.config, resources, manager.computed.async_client)
-        )
+        if sources is None:
+            runtime = current_runtime()
+            sources = PortraitSources(runtime.config, runtime.resources, runtime.computed.async_client)
+        self.sources = sources
         self._cast_photos = cast_photos
         self._profiles: dict[str, str] = {}
         self._profile_locks = defaultdict(asyncio.Lock)

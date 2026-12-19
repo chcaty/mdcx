@@ -1,4 +1,6 @@
 import re
+from asyncio import AbstractEventLoop
+from collections.abc import Callable
 
 import httpx
 
@@ -13,7 +15,13 @@ from .models import Config
 
 
 class Computed:
-    def __init__(self, config: Config):
+    def __init__(
+        self,
+        config: Config,
+        *,
+        loop: AbstractEventLoop | None = executor._loop,
+        log: Callable[[str], None] | None = None,
+    ):
         self.can_clean = CleanAction.I_KNOW in config.clean_enable and CleanAction.I_AGREE in config.clean_enable
 
         self.random_headers = get_random_headers()
@@ -28,14 +36,14 @@ class Computed:
         )
 
         self.async_client = AsyncWebClient(
-            loop=executor._loop,
+            loop=loop,
             proxy=proxy,
             retry=config.retry,
             timeout=config.timeout,
-            log_fn=signal.add_log,
+            log_fn=log if log is not None else signal.add_log,
         )
 
-        self.official_websites = OFFICIAL_SITES
+        self.official_websites = dict(OFFICIAL_SITES)
 
         self.escape_string_list = list(dict.fromkeys(k for k in config.string + ManualConfig.REPL_LIST if k.strip()))
 
@@ -44,3 +52,9 @@ class Computed:
         self.google_keyused = [each for each in temp_list if each.strip()]  # 去空
         temp_list = re.split(r"[,，]", ",".join(config.google_exclude))
         self.google_keyword = [each for each in temp_list if each.strip()]  # 去空
+
+    async def close(self) -> None:
+        try:
+            await self.async_client.curl_session.close()
+        finally:
+            await self.llm_client.client.close()

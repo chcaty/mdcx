@@ -7,35 +7,34 @@ import zhconv
 from ..base.translate import deepl_translate, google_translate, llm_translate, youdao_translate
 from ..base.web import get_actorname, get_yesjav_title
 from ..config.enums import FieldRule, Language, TagInclude
-from ..config.manager import manager
 from ..config.models import Translator
-from ..config.resources import resources
 from ..gen.field_enums import CrawlerResultFields
 from ..models.log_buffer import LogBuffer
 from ..models.types import CrawlersResult
 from ..number import get_number_letters
-from ..signals import signal
+from ..runtime import current_runtime
 from ..utils import clean_list, get_used_time
 from ..utils.language import is_japanese
 
 
 def translate_info(json_data: CrawlersResult, has_sub: bool):
-    xml_info = resources.info_mapping_data
+    deps = current_runtime()
+    xml_info = deps.resources.info_mapping_data
     if xml_info is not None and len(xml_info) == 0:
         return json_data
-    tag_translate = manager.config.get_field_config(CrawlerResultFields.TAGS).translate
-    series_translate = manager.config.get_field_config(CrawlerResultFields.SERIES).translate
-    studio_translate = manager.config.get_field_config(CrawlerResultFields.STUDIO).translate
-    publisher_translate = manager.config.get_field_config(CrawlerResultFields.PUBLISHER).translate
-    director_translate = manager.config.get_field_config(CrawlerResultFields.DIRECTORS).translate
-    tag_language = manager.config.get_field_config(CrawlerResultFields.TAGS).language
-    series_language = manager.config.get_field_config(CrawlerResultFields.SERIES).language
-    studio_language = manager.config.get_field_config(CrawlerResultFields.STUDIO).language
-    publisher_language = manager.config.get_field_config(CrawlerResultFields.PUBLISHER).language
-    director_language = manager.config.get_field_config(CrawlerResultFields.DIRECTORS).language
-    fields_rule = manager.config.fields_rule
+    tag_translate = deps.config.get_field_config(CrawlerResultFields.TAGS).translate
+    series_translate = deps.config.get_field_config(CrawlerResultFields.SERIES).translate
+    studio_translate = deps.config.get_field_config(CrawlerResultFields.STUDIO).translate
+    publisher_translate = deps.config.get_field_config(CrawlerResultFields.PUBLISHER).translate
+    director_translate = deps.config.get_field_config(CrawlerResultFields.DIRECTORS).translate
+    tag_language = deps.config.get_field_config(CrawlerResultFields.TAGS).language
+    series_language = deps.config.get_field_config(CrawlerResultFields.SERIES).language
+    studio_language = deps.config.get_field_config(CrawlerResultFields.STUDIO).language
+    publisher_language = deps.config.get_field_config(CrawlerResultFields.PUBLISHER).language
+    director_language = deps.config.get_field_config(CrawlerResultFields.DIRECTORS).language
+    fields_rule = deps.config.fields_rule
 
-    tag_include = manager.config.nfo_tag_include
+    tag_include = deps.config.nfo_tag_include
     tag = json_data.tag
     remove_key = [
         "HD高画质",
@@ -67,7 +66,7 @@ def translate_info(json_data: CrawlersResult, has_sub: bool):
         tag_new = []
         for each_info in tag_list:
             if each_info:  # 为空时会多出来一个
-                info_data = resources.get_info_data(each_info)
+                info_data = deps.resources.get_info_data(each_info)
                 each_info = info_data.get(tag_language)
                 if each_info and each_info not in tag_new:
                     tag_new.append(each_info)
@@ -78,10 +77,10 @@ def translate_info(json_data: CrawlersResult, has_sub: bool):
 
     # 添加演员
     if TagInclude.ACTOR in tag_include:
-        whitelist = manager.config.nfo_tag_actor_contains
+        whitelist = deps.config.nfo_tag_actor_contains
         for actor in json_data.actors:
             if not whitelist or actor in whitelist:
-                nfo_tag_actor = manager.config.nfo_tag_actor.replace("actor", actor)
+                nfo_tag_actor = deps.config.nfo_tag_actor.replace("actor", actor)
                 tag = nfo_tag_actor + "," + tag
 
     # 添加番号前缀
@@ -117,36 +116,36 @@ def translate_info(json_data: CrawlersResult, has_sub: bool):
     # 系列
     if series:  # 为空时会匹配所有
         if series_translate:  # 映射
-            info_data = resources.get_info_data(series)
+            info_data = deps.resources.get_info_data(series)
             series = info_data.get(series_language, "")
         if series and TagInclude.SERIES in tag_include:  # 写nfo
-            nfo_tag_series = manager.config.nfo_tag_series.replace("series", series)
+            nfo_tag_series = deps.config.nfo_tag_series.replace("series", series)
             if nfo_tag_series:
                 tag += f",{nfo_tag_series}"
 
     # 片商
     if studio:
         if studio_translate:
-            info_data = resources.get_info_data(studio)
+            info_data = deps.resources.get_info_data(studio)
             studio = info_data.get(studio_language, "")
         if studio and TagInclude.STUDIO in tag_include:
-            nfo_tag_studio = manager.config.nfo_tag_studio.replace("studio", studio)
+            nfo_tag_studio = deps.config.nfo_tag_studio.replace("studio", studio)
             if nfo_tag_studio:
                 tag += f",{nfo_tag_studio}"
 
     # 发行
     if publisher:
         if publisher_translate:
-            info_data = resources.get_info_data(publisher)
+            info_data = deps.resources.get_info_data(publisher)
             publisher = info_data.get(publisher_language, "")
         if publisher and TagInclude.PUBLISHER in tag_include:
-            nfo_tag_publisher = manager.config.nfo_tag_publisher.replace("publisher", publisher)
+            nfo_tag_publisher = deps.config.nfo_tag_publisher.replace("publisher", publisher)
             if nfo_tag_publisher:
                 tag += f",{nfo_tag_publisher}"
 
     # 导演
     if director and director_translate:
-        info_data = resources.get_info_data(director)
+        info_data = deps.resources.get_info_data(director)
         director = info_data.get(director_language, "")
 
     if tag_language == Language.ZH_CN:
@@ -167,7 +166,8 @@ def translate_info(json_data: CrawlersResult, has_sub: bool):
 
 async def translate_actor(res: CrawlersResult):
     # 网络请求真实的演员名字
-    actor_realname = manager.config.actor_realname
+    deps = current_runtime()
+    actor_realname = deps.config.actor_realname
     mosaic = res.mosaic
     number = res.number
 
@@ -195,11 +195,11 @@ async def translate_actor(res: CrawlersResult):
                 LogBuffer.log().write(f"\n 🔴 Av-wiki failed! {temp_actor} ({get_used_time(start_time)}s)")
 
     # 如果不映射，返回
-    if not manager.config.get_field_config(CrawlerResultFields.ACTORS).translate:
+    if not deps.config.get_field_config(CrawlerResultFields.ACTORS).translate:
         return res
 
     # 映射表数据加载失败，返回
-    xml_actor = resources.actor_mapping_data
+    xml_actor = deps.resources.actor_mapping_data
     if xml_actor is not None and len(xml_actor) == 0:
         return res
 
@@ -210,15 +210,16 @@ async def translate_actor(res: CrawlersResult):
 
 
 def map_actor_names(res: CrawlersResult, all_actors=False):
+    deps = current_runtime()
     actors = res.all_actors if all_actors else res.actors
     field_name = CrawlerResultFields.ALL_ACTORS if all_actors else CrawlerResultFields.ACTORS
-    lang = manager.config.get_field_config(field_name).language
+    lang = deps.config.get_field_config(field_name).language
     # 查询映射表
     mapped = []
     for name in actors:
         if not name:
             continue
-        actor_data = resources.get_actor_data(name)
+        actor_data = deps.resources.get_actor_data(name)
         mapped_name = actor_data.get(lang)
         if mapped_name not in mapped:
             mapped.append(mapped_name)
@@ -230,18 +231,19 @@ def map_actor_names(res: CrawlersResult, all_actors=False):
 
 
 async def translate_title_outline(json_data: CrawlersResult, cd_part: str, movie_number: str):
-    title_language = manager.config.get_field_config(CrawlerResultFields.TITLE).language
-    title_translate = manager.config.get_field_config(CrawlerResultFields.TITLE).translate
-    outline_language = manager.config.get_field_config(CrawlerResultFields.OUTLINE).language
-    outline_translate = manager.config.get_field_config(CrawlerResultFields.OUTLINE).translate
-    translate_by = manager.config.translate_config.translate_by
+    deps = current_runtime()
+    title_language = deps.config.get_field_config(CrawlerResultFields.TITLE).language
+    title_translate = deps.config.get_field_config(CrawlerResultFields.TITLE).translate
+    outline_language = deps.config.get_field_config(CrawlerResultFields.OUTLINE).language
+    outline_translate = deps.config.get_field_config(CrawlerResultFields.OUTLINE).translate
+    translate_by = deps.config.translate_config.translate_by
     if title_language == Language.JP and outline_language == Language.JP:
         return
     trans_title = ""
     trans_outline = ""
-    title_sehua = manager.config.title_sehua
-    title_sehua_zh = manager.config.title_sehua_zh
-    title_yesjav = manager.config.title_yesjav
+    title_sehua = deps.config.title_sehua
+    title_sehua_zh = deps.config.title_sehua_zh
+    title_yesjav = deps.config.title_yesjav
     title_is_jp = is_japanese(json_data.title)
 
     # 处理title
@@ -252,10 +254,10 @@ async def translate_title_outline(json_data: CrawlersResult, cd_part: str, movie
         if title_sehua_zh or (title_is_jp and title_sehua):
             start_time = time.time()
             try:
-                movie_title = resources.sehua_title_data.get(movie_number)
+                movie_title = deps.resources.sehua_title_data.get(movie_number)
             except Exception:
-                signal.show_traceback_log(traceback.format_exc())
-                signal.show_log_text(traceback.format_exc())
+                deps.events.show_traceback_log(traceback.format_exc())
+                deps.events.show_log_text(traceback.format_exc())
             if movie_title:
                 json_data.title = movie_title
                 LogBuffer.log().write(f"\n 🌸 Sehua title done!({get_used_time(start_time)}s)")

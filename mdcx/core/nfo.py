@@ -14,11 +14,10 @@ from ..config.enums import (
     OutlineShow,
     Website,
 )
-from ..config.manager import manager
 from ..config.models import Config
 from ..models.log_buffer import LogBuffer
 from ..models.types import CrawlersResult, FileInfo
-from ..signals import signal
+from ..runtime import current_runtime
 from ..utils import get_used_time
 from ..utils.file import delete_file_async
 from ..utils.xml import escape_cdata, escape_xml_text, is_valid_xml_element_name
@@ -48,8 +47,9 @@ async def write_nfo(
     prepared_thumbs: dict[str, str] | None = None,
     config: Config | None = None,
 ) -> bool:
+    deps = current_runtime()
     if config is None:
-        config = manager.config
+        config = deps.config
     start_time = time.time()
     download_files = config.download_files
     keep_files = config.keep_files
@@ -334,6 +334,6 @@ async def write_nfo(
 
     except Exception as e:
         LogBuffer.log().write(f"\n 🔴 Nfo failed! \n     {str(e)}")
-        signal.show_traceback_log(traceback.format_exc())
-        signal.show_log_text(traceback.format_exc())
+        deps.events.show_traceback_log(traceback.format_exc())
+        deps.events.show_log_text(traceback.format_exc())
         return False

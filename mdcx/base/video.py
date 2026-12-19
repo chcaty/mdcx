@@ -5,8 +5,7 @@ from pathlib import Path
 import aiofiles.os
 
 from ..config.extend import get_movie_path_setting
-from ..config.manager import manager
-from ..signals import signal
+from ..runtime import current_runtime
 from ..utils.file import copy_file_async
 from .file import movie_lists
 from .image import sync_stills
@@ -16,11 +15,12 @@ async def add_del_extras(mode: str) -> None:
     """
     添加/删除剧照
     """
-    signal.show_log_text(f"Start {mode} extrafanart extras! \n")
+    runtime = current_runtime()
+    runtime.events.show_log_text(f"Start {mode} extrafanart extras! \n")
 
     movie_path = get_movie_path_setting().movie_path
-    signal.show_log_text(f" 🖥 Movie path: {movie_path} \n 🔎 Checking all videos, Please wait...")
-    media_type = manager.config.media_type
+    runtime.events.show_log_text(f" 🖥 Movie path: {movie_path} \n 🔎 Checking all videos, Please wait...")
+    media_type = runtime.config.media_type
     movie_list = await movie_lists([], media_type, movie_path)  # 获取所有需要刮削的影片列表
 
     extrafanart_folder_path_list = []
@@ -37,19 +37,20 @@ async def add_del_extras(mode: str) -> None:
         dest = each / "behind the scenes"
         changed = await asyncio.to_thread(sync_stills, each, dest, numbered=False, remove=mode != "add")
         if changed:
-            signal.show_log_text(f" {count} {mode}: {dest} ({changed})")
+            runtime.events.show_log_text(f" {count} {mode}: {dest} ({changed})")
             new_count += 1
 
-    signal.show_log_text(f"\nDone! \n Total: {total_count}  {mode} copy: {new_count} ")
-    signal.show_log_text("================================================================================")
+    runtime.events.show_log_text(f"\nDone! \n Total: {total_count}  {mode} copy: {new_count} ")
+    runtime.events.show_log_text("================================================================================")
 
 
 async def add_del_theme_videos(mode: str) -> None:
-    signal.show_log_text(f"Start {mode} theme videos! \n")
+    runtime = current_runtime()
+    runtime.events.show_log_text(f"Start {mode} theme videos! \n")
 
     movie_path = get_movie_path_setting().movie_path
-    signal.show_log_text(f" 🖥 Movie path: {movie_path} \n 🔎 Checking all videos, Please wait...")
-    movie_type = manager.config.media_type
+    runtime.events.show_log_text(f" 🖥 Movie path: {movie_path} \n 🔎 Checking all videos, Please wait...")
+    movie_type = runtime.config.media_type
     movie_list = await movie_lists([], movie_type, movie_path)  # 获取所有需要刮削的影片列表
 
     theme_videos_folder_path_dic: dict[Path, Path] = {}
@@ -75,15 +76,15 @@ async def add_del_theme_videos(mode: str) -> None:
                 if not await aiofiles.os.path.exists(theme_video_dir):
                     await aiofiles.os.mkdir(theme_video_dir)
                 await copy_file_async(trailer_file_path, theme_video)
-                signal.show_log_text(f" {count} new theme video: \n  {theme_video}")
+                runtime.events.show_log_text(f" {count} new theme video: \n  {theme_video}")
                 new_count += 1
             else:
-                signal.show_log_text(f" {count} old theme video: \n  {theme_video}")
+                runtime.events.show_log_text(f" {count} old theme video: \n  {theme_video}")
         else:
             if await aiofiles.os.path.exists(theme_video_dir):
                 shutil.rmtree(theme_video_dir, ignore_errors=True)
-                signal.show_log_text(f" {count} del theme video: \n  {theme_video_dir}")
+                runtime.events.show_log_text(f" {count} del theme video: \n  {theme_video_dir}")
                 new_count += 1
 
-    signal.show_log_text(f"\nDone! \n Total: {total_count}  {mode} copy: {new_count} ")
-    signal.show_log_text("================================================================================")
+    runtime.events.show_log_text(f"\nDone! \n Total: {total_count}  {mode} copy: {new_count} ")
+    runtime.events.show_log_text("================================================================================")

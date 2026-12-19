@@ -7,7 +7,7 @@ from PIL import Image, ImageFilter
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QImage, QImageReader
 
-from .signals import signal
+from .runtime import current_events
 
 
 class Preview(NamedTuple):
@@ -37,12 +37,13 @@ def read_preview(path: Path | None, *, poster: bool, source: str, fallback: Path
     except FileNotFoundError:
         return Preview(None, f"暂无{name}")
     except Exception:
-        signal.show_log_text(traceback.format_exc())
+        current_events().show_log_text(traceback.format_exc())
         return Preview(None, "加载失败")
 
 
 def cut_pic(pic_path: Path):
     # 打开图片, 获取图片尺寸
+    events = current_events()
     img = None
     img_new = None
     img_new_png = None
@@ -72,8 +73,8 @@ def cut_pic(pic_path: Path):
         img_new_png = img_new.crop((ax, ay, bx, by))
         img_new_png.save(pic_path, quality=95, subsampling=0)
     except Exception:
-        signal.show_traceback_log(traceback.format_exc())
-        signal.show_log_text(traceback.format_exc())
+        events.show_traceback_log(traceback.format_exc())
+        events.show_log_text(traceback.format_exc())
     finally:
         if img_new_png:
             img_new_png.close()
@@ -88,6 +89,7 @@ async def fix_pic_async(pic_path: Path, new_path: Path):
 
 
 def fix_pic(pic_path: Path, new_path: Path):
+    events = current_events()
     pic = None
     fixed_pic = None
     try:
@@ -113,8 +115,8 @@ def fix_pic(pic_path: Path, new_path: Path):
         fixed_pic = fixed_pic.convert("RGB")
         fixed_pic.save(new_path, quality=95, subsampling=0)
     except Exception:
-        signal.show_log_text(f"{traceback.format_exc()}\n Pic: {pic_path}")
-        signal.show_traceback_log(traceback.format_exc())
+        events.show_log_text(f"{traceback.format_exc()}\n Pic: {pic_path}")
+        events.show_traceback_log(traceback.format_exc())
     finally:
         if pic is not None:
             pic.close()

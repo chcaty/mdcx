@@ -9,7 +9,7 @@ import aiofiles.os
 from PIL import Image
 
 from ..consts import IS_MAC, IS_WINDOWS
-from ..signals import signal
+from ..runtime import current_events
 
 
 def delete_file_sync(p: str | Path):
@@ -21,7 +21,7 @@ def delete_file_sync(p: str | Path):
         return True, ""
     except Exception as e:
         error_info = f" 删除文件: {p}\n 错误: {e}\n{traceback.format_exc()}"
-        signal.add_log(error_info)
+        current_events().add_log(error_info)
         print(error_info)
     return False, error_info
 
@@ -36,7 +36,7 @@ def move_file_sync(old: str | Path, new: str | Path):
         return True, ""
     except Exception as e:
         error_info = f" 移动文件: {old}\n 目标: {new} \n 错误: {e}\n{traceback.format_exc()}\n"
-        signal.add_log(error_info)
+        current_events().add_log(error_info)
         print(error_info)
     return False, error_info
 
@@ -54,7 +54,7 @@ def copy_file_sync(old: Path | str, new: Path | str):
         return True, ""
     except Exception as e:
         error_info = f" 复制文件: {old}\n 目标: {new} \n 错误: {e}\n{traceback.format_exc()}"
-        signal.add_log(error_info)
+        current_events().add_log(error_info)
         print(error_info)
     return False, error_info
 
@@ -67,18 +67,19 @@ def read_link_sync(p: str):
 
 
 def check_pic_sync(p: str):
+    events = current_events()
     if os.path.exists(p):
         try:
             with Image.open(p) as img:  # 如果文件不是图片，报错
                 img.load()  # 如果图片不完整，报错OSError: image file is truncated
                 return img.size
         except Exception as e:
-            signal.add_log(f"文件损坏: {p} \n Error: {e}")
+            events.add_log(f"文件损坏: {p} \n Error: {e}")
             try:
                 os.remove(p)
-                signal.add_log("删除成功！")
+                events.add_log("删除成功！")
             except Exception:
-                signal.add_log("删除失败！")
+                events.add_log("删除失败！")
     return False
 
 
@@ -119,7 +120,7 @@ async def delete_file_async(p: str | Path):
         return True, ""
     except Exception as e:
         error_info = f" 删除文件: {p}\n 错误: {e}\n{traceback.format_exc()}"
-        signal.add_log(error_info)
+        current_events().add_log(error_info)
         print(error_info)
         return False, error_info
 
@@ -135,7 +136,7 @@ async def move_file_async(old: str | Path, new: str | Path):
         return True, ""
     except Exception as e:
         error_info = f" 移动文件: {old}\n 目标: {new} \n 错误: {e}\n{traceback.format_exc()}"
-        signal.add_log(error_info)
+        current_events().add_log(error_info)
         print(error_info)
     return False, error_info
 
@@ -153,7 +154,7 @@ async def copy_file_async(old: str | Path, new: str | Path):
         return True, ""
     except Exception as e:
         error_info = f" 复制文件: {old}\n 目标: {new} \n 错误: {e}\n{traceback.format_exc()}"
-        signal.add_log(error_info)
+        current_events().add_log(error_info)
         print(error_info)
     return False, error_info
 
@@ -176,16 +177,17 @@ async def valid_picture(path: Path) -> bool:
 
 async def check_pic_async(p: str | Path):
     """异步检查图片文件"""
+    events = current_events()
     if await aiofiles.os.path.exists(p):
         try:
             # 在线程中执行PIL操作，因为PIL不支持异步
             result = await asyncio.to_thread(_check_pic_blocking, p)
             return result
         except Exception as e:
-            signal.add_log(f"文件损坏: {p} \n Error: {e}")
+            events.add_log(f"文件损坏: {p} \n Error: {e}")
             try:
                 await aiofiles.os.remove(p)
-                signal.add_log("删除成功！")
+                events.add_log("删除成功！")
             except Exception:
-                signal.add_log("删除失败！")
+                events.add_log("删除失败！")
     return False

@@ -13,12 +13,11 @@ import aiofiles.os
 
 from ..config.enums import NoEscape
 from ..config.extend import need_clean
-from ..config.manager import manager
 from ..config.models import CleanAction, Config
 from ..models.enums import FileMode
-from ..models.flags import Flags, _Flags
+from ..models.flags import _Flags
 from ..models.log_buffer import LogBuffer
-from ..signals import signal
+from ..runtime import current_runtime
 from ..utils import get_current_time, get_used_time
 from ..utils.file import delete_file_sync
 
@@ -155,4 +154,7 @@ class MediaScanner:
 
 async def movie_lists(ignore_dirs: list[Path], media_type: list[str], movie_path: Path) -> list[Path]:
     """独立工具复用当前配置扫描指定类型的文件。"""
-    return await MediaScanner(manager.config, Flags, signal, need_clean).collect(ignore_dirs, media_type, movie_path)
+    runtime = current_runtime()
+    return await MediaScanner(runtime.config, runtime.flags, runtime.events, need_clean).collect(
+        ignore_dirs, media_type, movie_path
+    )

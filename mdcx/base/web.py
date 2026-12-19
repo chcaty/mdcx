@@ -11,10 +11,9 @@ from lxml import etree
 from PIL import Image
 from ping3 import ping
 
-from ..config.manager import manager
 from ..manual import ManualConfig
 from ..models.log_buffer import LogBuffer
-from ..signals import signal
+from ..runtime import current_runtime
 from ..utils import executor
 from ..utils.file import check_pic_async
 from .web_sync import get_json_sync
@@ -40,20 +39,21 @@ async def check_url(url: str, length: bool = False, real_url: bool = False, *, c
         length (bool, optional): 是否返回文件大小. Defaults to False.
         real_url (bool, optional): 直接返回真实 URL 不进行后续检查. Defaults to False.
     """
+    runtime = current_runtime()
     if not url:
         return
 
     if "http" not in url:
-        signal.add_log(f"🔴 检测链接失败: 格式错误 {url}")
+        runtime.events.add_log(f"🔴 检测链接失败: 格式错误 {url}")
         return
 
     try:
         # 使用 request 方法发送 HEAD 请求
-        response, error = await (client or manager.computed.async_client).request("HEAD", url)
+        response, error = await (client or runtime.computed.async_client).request("HEAD", url)
 
         # 处理请求失败的情况
         if response is None:
-            signal.add_log(f"🔴 检测链接失败: {error}")
+            runtime.events.add_log(f"🔴 检测链接失败: {error}")
             return
 
         # 不输出获取 dmm预览视频(trailer) 最高分辨率的测试结果到日志中
@@ -67,44 +67,44 @@ async def check_url(url: str, length: bool = False, real_url: bool = False, *, c
 
         # 检查是否需要登录
         if "login" in true_url:
-            signal.add_log(f"🔴 检测链接失败: 需登录 {true_url}")
+            runtime.events.add_log(f"🔴 检测链接失败: 需登录 {true_url}")
             return
 
         # 检查是否带有图片不存在的关键词
         bad_url_keys = ["now_printing", "nowprinting", "noimage", "nopic", "media_violation"]
         for each_key in bad_url_keys:
             if each_key in true_url:
-                signal.add_log(f"🔴 检测链接失败: 图片已被网站删除 {url}")
+                runtime.events.add_log(f"🔴 检测链接失败: 图片已被网站删除 {url}")
                 return
 
         # 获取文件大小
         content_length = response.headers.get("Content-Length")
         if not content_length:
             # 如果没有获取到文件大小，尝试下载数据
-            content, error = await (client or manager.computed.async_client).get_content(true_url)
+            content, error = await (client or runtime.computed.async_client).get_content(true_url)
 
             if content is not None and len(content) > 0:
-                signal.add_log(f"✅ 检测链接通过: 预下载成功 {true_url}")
+                runtime.events.add_log(f"✅ 检测链接通过: 预下载成功 {true_url}")
                 return 10240 if length else true_url
             else:
-                signal.add_log(f"🔴 检测链接失败: 未返回大小且预下载失败 {true_url}")
+                runtime.events.add_log(f"🔴 检测链接失败: 未返回大小且预下载失败 {true_url}")
                 return
         # 如果返回内容的文件大小 < 8k，视为不可用
         elif int(content_length) < 8192:
-            signal.add_log(f"🔴 检测链接失败: 返回大小({content_length}) < 8k {true_url}")
+            runtime.events.add_log(f"🔴 检测链接失败: 返回大小({content_length}) < 8k {true_url}")
             return
 
-        signal.add_log(f"✅ 检测链接通过: 返回大小({content_length}) {true_url}")
+        runtime.events.add_log(f"✅ 检测链接通过: 返回大小({content_length}) {true_url}")
         return int(content_length) if length else true_url
 
     except Exception as e:
-        signal.add_log(f"🔴 检测链接失败: 未知异常 {e} {url}")
+        runtime.events.add_log(f"🔴 检测链接失败: 未知异常 {e} {url}")
         return
 
 
 async def get_avsox_domain(*, client: "AsyncWebClient | None" = None) -> str:
     issue_url = "https://tellme.pw/avsox"
-    response, error = await (client or manager.computed.async_client).get_text(issue_url)
+    response, error = await (client or current_runtime().computed.async_client).get_text(issue_url)
     domain = "https://avsox.click"
     if response is not None:
         res = re.findall(r'(https://[^"]+)', response)
@@ -118,13 +118,14 @@ async def get_amazon_data(req_url: str) -> tuple[bool, str]:
     """
     获取 Amazon 数据
     """
+    runtime = current_runtime()
     headers = {
         "accept-encoding": "gzip, deflate, br",
         "Host": "www.amazon.co.jp",
     }
-    html_info, error = await manager.computed.async_client.get_text(req_url, encoding="Shift_JIS")
+    html_info, error = await runtime.computed.async_client.get_text(req_url, encoding="Shift_JIS")
     if html_info is None:
-        html_info, error = await manager.computed.async_client.get_text(req_url, headers=headers, encoding="Shift_JIS")
+        html_info, error = await runtime.computed.async_client.get_text(req_url, headers=headers, encoding="Shift_JIS")
     if html_info is None:
         session_id = ""
         ubid_acbjp = ""
@@ -136,19 +137,19 @@ async def get_amazon_data(req_url: str) -> tuple[bool, str]:
             "cookie": f"session-id={session_id}; ubid_acbjp={ubid_acbjp}",
         }
         headers.update(headers_o)
-        html_info, error = await manager.computed.async_client.get_text(req_url, headers=headers, encoding="Shift_JIS")
+        html_info, error = await runtime.computed.async_client.get_text(req_url, headers=headers, encoding="Shift_JIS")
     if html_info is None:
         return False, error
     if "HTTP 503" in html_info:
         headers = {"Host": "www.amazon.co.jp"}
-        html_info, error = await manager.computed.async_client.get_text(req_url, headers=headers, encoding="Shift_JIS")
+        html_info, error = await runtime.computed.async_client.get_text(req_url, headers=headers, encoding="Shift_JIS")
     if html_info is None:
         return False, error
     return True, html_info
 
 
 async def get_imgsize(url, *, client: "AsyncWebClient | None" = None) -> tuple[int, int]:
-    response, _ = await (client or manager.computed.async_client).request("GET", url, stream=True)
+    response, _ = await (client or current_runtime().computed.async_client).request("GET", url, stream=True)
     if response is None or response.status_code != 200:
         return 0, 0
     file_head = BytesIO()
@@ -225,7 +226,7 @@ def _ping_host_thread(host_address: str, result_list: list[int | None], i: int) 
 
 # todo 可以移除 ping, 仅靠 http request 检测网络连通性
 def ping_host(host_address: str) -> str:
-    count = manager.config.retry
+    count = current_runtime().config.retry
     result_list: list[int | None] = [None] * count
     thread_list: list[threading.Thread] = [None] * count  # type: ignore
     for i in range(count):
@@ -242,7 +243,8 @@ def ping_host(host_address: str) -> str:
 
 
 def check_version() -> int | None:
-    if manager.config.update_check:
+    runtime = current_runtime()
+    if runtime.config.update_check:
         url = "https://api.github.com/repos/sqzw-x/mdcx/releases/latest"
         res_json, error = get_json_sync(url)
         if res_json is not None:
@@ -251,13 +253,14 @@ def check_version() -> int | None:
                 latest_version = int(latest_version)
                 return latest_version
             except Exception:
-                signal.add_log(f"❌ 获取最新版本失败！{res_json}")
+                runtime.events.add_log(f"❌ 获取最新版本失败！{res_json}")
     return None
 
 
 def check_theporndb_api_token() -> str:
+    runtime = current_runtime()
     tips = "✅ 连接正常! "
-    api_token = manager.config.theporndb_api_token
+    api_token = runtime.config.theporndb_api_token
     url = "https://api.theporndb.net/scenes/hash/8679fcbdd29fa735"
     headers = {
         "Authorization": f"Bearer {api_token}",
@@ -267,10 +270,10 @@ def check_theporndb_api_token() -> str:
     if not api_token:
         tips = "❌ 未填写 API Token，影响欧美刮削！可在「设置」-「网络」添加！"
     else:
-        response, err = executor.run(manager.computed.async_client.request("GET", url, headers=headers))
+        response, err = executor.run(runtime.computed.async_client.request("GET", url, headers=headers))
         if response is None:
             tips = f"❌ ThePornDB 连接失败: {err}"
-            signal.show_log_text(tips)
+            runtime.events.show_log_text(tips)
             return tips
         if response.status_code == 401 and "Unauthenticated" in str(response.text):
             tips = "❌ API Token 错误！影响欧美刮削！请到「设置」-「网络」中修改。"
@@ -278,16 +281,17 @@ def check_theporndb_api_token() -> str:
             tips = "✅ 连接正常！" if response.json().get("data") else "❌ 返回数据异常！"
         else:
             tips = f"❌ 连接失败！请检查网络或代理设置！ {response.status_code} {response.text}"
-    signal.show_log_text(tips.replace("❌", " ❌ ThePornDB").replace("✅", " ✅ ThePornDB"))
+    runtime.events.show_log_text(tips.replace("❌", " ❌ ThePornDB").replace("✅", " ✅ ThePornDB"))
     return tips
 
 
 async def _get_pic_by_google(pic_url):
-    google_keyused = manager.computed.google_keyused
-    google_keyword = manager.computed.google_keyword
+    runtime = current_runtime()
+    google_keyused = runtime.computed.google_keyused
+    google_keyword = runtime.computed.google_keyword
     req_url = f"https://www.google.com/searchbyimage?sbisrc=2&image_url={pic_url}"
     # req_url = f'https://lens.google.com/uploadbyurl?url={pic_url}&hl=zh-CN&re=df&ep=gisbubu'
-    response, error = await manager.computed.async_client.get_text(req_url)
+    response, error = await runtime.computed.async_client.get_text(req_url)
     big_pic = True
     if response is None:
         return "", (0, 0), False
@@ -298,7 +302,7 @@ async def _get_pic_by_google(pic_url):
         big_pic = False
     if url_list:
         req_url = "https://www.google.com" + url_list[0].replace("amp;", "")
-        response, error = await manager.computed.async_client.get_text(req_url)
+        response, error = await runtime.computed.async_client.get_text(req_url)
     if response is None:
         return "", (0, 0), False
     url_list = re.findall(r'\["(http[^"]+)",(\d{3,4}),(\d{3,4})\],[^[]', response)
@@ -314,7 +318,7 @@ async def _get_pic_by_google(pic_url):
                 new_url_list.append(each_url)
                 url_list.remove(each_url)
     # 只下载关时，追加剩余地址
-    if "goo_only" not in [item.value for item in manager.config.download_hd_pics]:
+    if "goo_only" not in [item.value for item in runtime.config.download_hd_pics]:
         new_url_list += url_list
     # 解析地址
     for each in new_url_list:
@@ -363,7 +367,7 @@ async def get_big_pic_by_google(pic_url, poster=False) -> tuple[str, tuple[int, 
 async def get_actorname(number: str) -> tuple[bool, str]:
     # 获取真实演员名字
     url = f"https://av-wiki.net/?s={number}"
-    res, error = await manager.computed.async_client.get_text(url)
+    res, error = await current_runtime().computed.async_client.get_text(url)
     if res is None:
         return False, f"Error: {error}"
     html_detail = etree.fromstring(res, etree.HTMLParser(encoding="utf-8"))
@@ -381,7 +385,7 @@ async def get_actorname(number: str) -> tuple[bool, str]:
 async def get_yesjav_title(movie_number: str) -> str:
     yesjav_url = f"http://www.yesjav101.com/search.asp?q={movie_number}&"
     movie_title = ""
-    response, error = await manager.computed.async_client.get_text(yesjav_url)
+    response, error = await current_runtime().computed.async_client.get_text(yesjav_url)
     if response is not None:
         parser = etree.HTMLParser(encoding="utf-8")
         html = etree.HTML(response, parser)
@@ -404,7 +408,7 @@ async def download_file_with_filepath(url: str, file_path: Path, folder_new_path
     if not await aiofiles.os.path.exists(folder_new_path):
         await aiofiles.os.makedirs(folder_new_path)
     try:
-        if await manager.computed.async_client.download(url, file_path):
+        if await current_runtime().computed.async_client.download(url, file_path):
             return True
     except Exception:
         pass

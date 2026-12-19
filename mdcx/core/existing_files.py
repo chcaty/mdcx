@@ -9,7 +9,7 @@ from ..config.enums import Switch
 from ..config.models import Config
 from ..models.flags import _Flags
 from ..models.types import OtherInfo
-from ..signals import signal
+from ..runtime import current_events
 from ..utils.file import copy_file_async, delete_file_async, move_file_async
 
 
@@ -50,7 +50,7 @@ async def _reuse_image(
             if distinct and await aiofiles.os.path.exists(candidate):
                 await delete_file_async(candidate)
     except Exception:
-        signal.show_log_text(traceback.format_exc())
+        current_events().show_log_text(traceback.format_exc())
         return None, previous
     return None if deferred else target, previous
 
@@ -75,6 +75,7 @@ async def deal_old_files(
     """
     处理本地已存在的thumb、poster、fanart、nfo
     """
+    events = current_events()
     nfo_old_path = file_path.with_suffix(".nfo")
     file_name = file_path.stem
     extrafanart_old_path = folder_old_path / "extrafanart"
@@ -225,7 +226,7 @@ async def deal_old_files(
         elif nfo_old_path != nfo_new_path and await aiofiles.os.path.exists(nfo_old_path):
             await move_file_async(nfo_old_path, nfo_new_path)
     except Exception:
-        signal.show_log_text(traceback.format_exc())
+        events.show_log_text(traceback.format_exc())
 
     # trailer
     if trailer_name:  # 预告片名字不含视频文件名
@@ -314,7 +315,7 @@ async def deal_old_files(
             elif await aiofiles.os.path.exists(extrafanart_old_path):
                 await move_file_async(extrafanart_old_path, extrafanart_new_path)
         except Exception:
-            signal.show_log_text(traceback.format_exc())
+            events.show_log_text(traceback.format_exc())
 
         # extrafanart副本
         try:
@@ -323,7 +324,7 @@ async def deal_old_files(
             ):
                 await move_file_async(extrafanart_copy_old_path, extrafanart_copy_new_path)
         except Exception:
-            signal.show_log_text(traceback.format_exc())
+            events.show_log_text(traceback.format_exc())
 
         # 主题视频
         if await aiofiles.os.path.exists(theme_videos_new_path):

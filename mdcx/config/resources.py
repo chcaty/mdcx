@@ -12,14 +12,12 @@ from PyQt5.QtGui import QFontDatabase
 from ..consts import IS_PYINSTALLER, MAIN_PATH
 from ..manual import ManualConfig
 from ..signals import signal
-from ..utils import singleton
 from ..utils.file import copy_file_sync
 from .manager import manager
 
 
-@singleton
 class Resources:
-    def __init__(self):
+    def __init__(self, data_folder: Path | None = None):
         # 获取内置资源路径和用户数据路径
         self._resources_base = MAIN_PATH / "resources"
         if IS_PYINSTALLER:
@@ -29,7 +27,7 @@ class Resources:
             except Exception:
                 signal.show_traceback_log(self._resources_base)
                 signal.show_traceback_log(traceback.format_exc())
-        self._userdata_base = manager.data_folder / "userdata"
+        self._userdata_base = (data_folder if data_folder is not None else manager.data_folder) / "userdata"
         self._userdata_base.mkdir(parents=True, exist_ok=True)  # 确保用户数据目录存在
 
         # 获取资源路径
@@ -81,7 +79,6 @@ class Resources:
 
         self._get_or_generate_local_data()
         self._get_mark_icon()
-        zhconv.loaddict(str(self.r("zhconv/zhcdict.json")))  # 加载繁简转换字典
 
     def r(self, relative_path: str | Path):
         return self._resources_base / relative_path
@@ -218,8 +215,7 @@ class Resources:
 
     def _get_mark_icon(self):
         mark_folder = self.u("watermark")
-        if not os.path.isdir(mark_folder):
-            os.makedirs(mark_folder)
+        mark_folder.mkdir(exist_ok=True)
         if not os.path.isfile(self.icon_4k_path):
             copy_file_sync(self.mark_4k, self.icon_4k_path)
         if not os.path.isfile(self.icon_8k_path):
@@ -237,3 +233,4 @@ class Resources:
 
 
 resources = Resources()
+zhconv.loaddict(str(resources.r("zhconv/zhcdict.json")))  # 内置字典只需加载一次

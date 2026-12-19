@@ -14,7 +14,7 @@ from ..base.web import (
 from ..config.enums import DownloadableFile
 from ..models.log_buffer import LogBuffer
 from ..models.types import CrawlersResult
-from ..signals import signal
+from ..runtime import current_events
 from ..utils import get_used_time
 from ..utils.file import copy_file_async, delete_file_async, move_file_async
 from .artwork_context import ArtworkContext
@@ -28,6 +28,7 @@ async def trailer_download(
     *,
     context: ArtworkContext | None = None,
 ) -> bool | None:
+    events = current_events()
     if context is None:
         context = ArtworkContext.current()
     start_time = time.time()
@@ -114,7 +115,7 @@ async def trailer_download(
 
         # 开始下载
         download_files = context.config.download_files
-        signal.show_traceback_log(f"🍔 {result.number} download trailer... {trailer_url}")
+        events.show_traceback_log(f"🍔 {result.number} download trailer... {trailer_url}")
         trailer_file_path_temp = trailer_file_path
         if await aiofiles.os.path.exists(trailer_file_path):
             trailer_file_path_temp = trailer_file_path.with_suffix(".[DOWNLOAD].mp4")
@@ -124,7 +125,7 @@ async def trailer_download(
                 LogBuffer.log().write(
                     f"\n 🍀 Trailer done! ({result.trailer_from} {file_size}/{content_length})({get_used_time(start_time)}s) "
                 )
-                signal.show_traceback_log(f"✅ {result.number} trailer done!")
+                events.show_traceback_log(f"✅ {result.number} trailer done!")
                 if trailer_file_path_temp != trailer_file_path:
                     await move_file_async(trailer_file_path_temp, trailer_file_path)
                     await delete_file_async(trailer_file_path_temp)

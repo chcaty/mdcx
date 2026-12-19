@@ -6,8 +6,7 @@ from typing import Literal
 from urllib.parse import quote
 from uuid import uuid4
 
-from ..config.manager import manager
-from ..signals import signal
+from ..runtime import current_runtime
 
 
 async def _youdao_translate(text: str, app_key: str, secret: str) -> str | None:
@@ -27,7 +26,7 @@ async def _youdao_translate(text: str, app_key: str, secret: str) -> str | None:
         "signType": "v3",
         "sign": hashlib.sha256(f"{app_key}{summary}{salt}{timestamp}{secret}".encode()).hexdigest(),
     }
-    response, _ = await manager.computed.async_client.post_json("https://openapi.youdao.com/api", data=data)
+    response, _ = await current_runtime().computed.async_client.post_json("https://openapi.youdao.com/api", data=data)
     if not isinstance(response, dict) or str(response.get("errorCode")) != "0":
         return None
     result = response.get("translation")
@@ -46,10 +45,11 @@ async def youdao_translate(title: str, outline: str):
 
 async def _deepl_translate(text: str, source_lang: Literal["JA", "EN"] = "JA") -> str | None:
     """调用 DeepL API 翻译文本"""
+    runtime = current_runtime()
     if not text:
         return ""
 
-    deepl_key = manager.config.translate_config.deepl_key
+    deepl_key = runtime.config.translate_config.deepl_key
     if not deepl_key:
         return None
 
@@ -60,14 +60,14 @@ async def _deepl_translate(text: str, source_lang: Literal["JA", "EN"] = "JA") -
     headers = {"Content-Type": "application/json", "Authorization": f"DeepL-Auth-Key {deepl_key}"}
     # 构造请求体
     data = {"text": [text], "source_lang": source_lang, "target_lang": "ZH"}
-    res, error = await manager.computed.async_client.post_json(url, json_data=data, headers=headers)
+    res, error = await runtime.computed.async_client.post_json(url, json_data=data, headers=headers)
     if res is None:
-        signal.add_log(f"DeepL API 请求失败: {error}")
+        runtime.events.add_log(f"DeepL API 请求失败: {error}")
         return None
     if "translations" in res and len(res["translations"]) > 0:
         return res["translations"][0]["text"]
     else:
-        signal.add_log(f"DeepL API 返回数据异常: {res}")
+        runtime.events.add_log(f"DeepL API 返回数据异常: {res}")
         return None
 
 
@@ -81,17 +81,18 @@ async def deepl_translate(title: str, outline: str, ls: Literal["JA", "EN"] = "J
 
 async def _llm_translate(text: str, target_language: str = "简体中文") -> str | None:
     """调用 LLM 翻译文本"""
+    runtime = current_runtime()
     if not text:
         return ""
-    return await manager.computed.llm_client.ask(
-        model=manager.config.translate_config.llm_model,
+    return await runtime.computed.llm_client.ask(
+        model=runtime.config.translate_config.llm_model,
         system_prompt="You are a professional translator.",
-        user_prompt=manager.config.translate_config.llm_prompt.replace("{content}", text).replace(
+        user_prompt=runtime.config.translate_config.llm_prompt.replace("{content}", text).replace(
             "{lang}", target_language
         ),
-        temperature=manager.config.translate_config.llm_temperature,
-        max_try=manager.config.translate_config.llm_max_try,
-        log_fn=signal.add_log,
+        temperature=runtime.config.translate_config.llm_temperature,
+        max_try=runtime.config.translate_config.llm_max_try,
+        log_fn=runtime.events.add_log,
     )
 
 
@@ -107,7 +108,7 @@ async def _google_translate(msg: str) -> tuple[str | None, str]:
         return "", ""
     encoded = quote(msg, safe="")
     url = f"https://translate.google.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q={encoded}"
-    response, _ = await manager.computed.async_client.get_json(url)
+    response, _ = await current_runtime().computed.async_client.get_json(url)
     if isinstance(response, list) and response and isinstance(response[0], list):
         parts = response[0]
         if parts and all(isinstance(p, list) and p and isinstance(p[0], str) for p in parts):

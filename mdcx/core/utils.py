@@ -7,30 +7,29 @@ import aiofiles.os
 
 from ..base.number import deal_actor_more
 from ..config.enums import FieldRule, Language, NfoInclude, NoEscape, TagInclude
-from ..config.manager import manager
 from ..config.models import Config
-from ..config.resources import resources
 from ..gen.field_enums import CrawlerResultFields
 from ..manual import ManualConfig
 from ..models.log_buffer import LogBuffer
 from ..models.types import BaseCrawlerResult, CrawlersResult, FileInfo
 from ..number import get_number_first_letter, get_number_letters
-from ..signals import signal
+from ..runtime import current_runtime
 from ..utils import get_new_release, get_used_time, split_path
 from ..utils.video import get_video_metadata
 
 
 def replace_word(json_data: BaseCrawlerResult):
     # 常见字段替换的字符
+    deps = current_runtime()
     for key, value in ManualConfig.ALL_REP_WORD.items():
         for each in ManualConfig.ALL_KEY_WORD:
             setattr(json_data, each, getattr(json_data, each).replace(key, value))
 
     # 简体时替换的字符
     key_word = []
-    if manager.config.get_field_config(CrawlerResultFields.TITLE).language == Language.ZH_CN:
+    if deps.config.get_field_config(CrawlerResultFields.TITLE).language == Language.ZH_CN:
         key_word.append("title")
-    if manager.config.get_field_config(CrawlerResultFields.OUTLINE).language == Language.ZH_CN:
+    if deps.config.get_field_config(CrawlerResultFields.OUTLINE).language == Language.ZH_CN:
         key_word.append("outline")
 
     for key, value in ManualConfig.CHINESE_REP_WORD.items():
@@ -63,7 +62,8 @@ def replace_special_word(json_data: BaseCrawlerResult):
 
 
 def deal_some_field(json_data: CrawlersResult):
-    fields_rule = manager.config.fields_rule
+    deps = current_runtime()
+    fields_rule = deps.config.fields_rule
     title = json_data.title
     originaltitle = json_data.originaltitle
     number = json_data.number
@@ -101,7 +101,7 @@ def deal_some_field(json_data: CrawlersResult):
             new_all_actor_name_list = []
             for each_actor in json_data.actor_amazon + temp_actor_list:
                 # 获取演员映射表的所有演员别名进行替换
-                actor_keyword_list: list[str] = resources.get_actor_data(each_actor).get("keyword", [])
+                actor_keyword_list: list[str] = deps.resources.get_actor_data(each_actor).get("keyword", [])
                 new_all_actor_name_list.extend(actor_keyword_list)
             for each_actor in set(new_all_actor_name_list):
                 title = title.removesuffix(f" {each_actor}")
@@ -134,7 +134,8 @@ def deal_some_field(json_data: CrawlersResult):
 
 
 def show_movie_info(file_info: FileInfo, result: CrawlersResult):
-    if not manager.config.show_data_log:  # 调试模式打开时显示详细日志
+    deps = current_runtime()
+    if not deps.config.show_data_log:  # 调试模式打开时显示详细日志
         return
     for key in ManualConfig.SHOW_KEY:  # 大部分来自 CrawlersResultDataClass, 少部分来自 FileInfo
         value = getattr(result, key, getattr(file_info, key, ""))
@@ -144,7 +145,7 @@ def show_movie_info(file_info: FileInfo, result: CrawlersResult):
             value = str(value)[:98] + "……（略）"
         elif key == "has_sub":
             value = "中文字幕"
-        elif key == CrawlerResultFields.ACTORS and NfoInclude.ACTOR_ALL in manager.config.nfo_include_new:
+        elif key == CrawlerResultFields.ACTORS and NfoInclude.ACTOR_ALL in deps.config.nfo_include_new:
             value = result.all_actor
         LogBuffer.log().write(f"\n     {key:<13}: {value}")
 
@@ -160,11 +161,12 @@ async def get_video_size(file_path: Path):
         definition,codec (tuple[str, str]): 视频分辨率, 编码格式
     """
     # 获取本地分辨率 同时获取视频编码格式
+    deps = current_runtime()
     definition = ""
     height = 0
-    hd_get = manager.config.hd_get
+    hd_get = deps.config.hd_get
     if await aiofiles.os.path.islink(file_path):
-        if NoEscape.SYMLINK_DEFINITION in manager.config.no_escape:
+        if NoEscape.SYMLINK_DEFINITION in deps.config.no_escape:
             file_path = file_path.resolve()
         else:
             hd_get = "path"
@@ -173,7 +175,7 @@ async def get_video_size(file_path: Path):
         try:
             height, codec = await asyncio.to_thread(get_video_metadata, file_path)
         except Exception as e:
-            signal.show_log_text(f" 🔴 无法获取视频分辨率! 文件地址: {file_path}  错误信息: {e}")
+            deps.events.show_log_text(f" 🔴 无法获取视频分辨率! 文件地址: {file_path}  错误信息: {e}")
     elif hd_get == "path":
         file_path_temp = file_path.as_posix().upper()
         if "8K" in file_path_temp:
@@ -189,7 +191,7 @@ async def get_video_size(file_path: Path):
         elif "720P" in file_path_temp or "HD" in file_path_temp:
             height = 720
 
-    hd_name = manager.config.hd_name
+    hd_name = deps.config.hd_name
     if not height:
         pass
     elif height >= 4000:
@@ -217,6 +219,7 @@ async def get_video_size(file_path: Path):
 
 
 def add_definition_tag(res: BaseCrawlerResult, definition, codec):
+    deps = current_runtime()
     remove_key = ["144P", "360P", "480P", "540P", "720P", "960P", "1080P", "1440P", "2160P", "4K", "8K"]
     tag = res.tag
     for each_key in remove_key:
@@ -224,16 +227,16 @@ def add_definition_tag(res: BaseCrawlerResult, definition, codec):
     tag_list = re.split(r"[,，]", tag)
     new_tag_list = []
     [new_tag_list.append(i) for i in tag_list if i]
-    if definition and TagInclude.DEFINITION in manager.config.nfo_tag_include:
+    if definition and TagInclude.DEFINITION in deps.config.nfo_tag_include:
         new_tag_list.insert(0, definition)
-        if manager.config.hd_get == "video" and codec and codec not in new_tag_list:
+        if deps.config.hd_get == "video" and codec and codec not in new_tag_list:
             new_tag_list.insert(0, codec)  # 插入编码格式
     res.tag = ",".join(new_tag_list)
 
 
 def show_result(res: CrawlersResult, start_time: float):
     LogBuffer.log().write(res.site_log)
-    if manager.config.show_from_log and res.field_log:  # 字段来源信息
+    if current_runtime().config.show_from_log and res.field_log:  # 字段来源信息
         LogBuffer.log().write("\n\n 📒 字段来源\n\n" + res.field_log.strip(" ").strip("\n"))
     LogBuffer.log().write(f"\n 🍀 Data done!({get_used_time(start_time)}s)")
 

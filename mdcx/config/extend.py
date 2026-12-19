@@ -2,8 +2,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..manual import ManualConfig
+from ..runtime import current_runtime
 from .enums import Website
-from .manager import manager
 from .models import CleanAction, Config
 
 
@@ -20,7 +20,8 @@ class MoviePathSetting:
 
 
 def get_movie_path_setting(file_path: Path | None = None) -> MoviePathSetting:
-    return resolve_movie_paths(manager.config, manager.data_folder, file_path)
+    runtime = current_runtime()
+    return resolve_movie_paths(runtime.config, runtime.data_folder, file_path)
 
 
 def resolve_movie_paths(config: Config, data_folder: Path, file_path: Path | None = None) -> MoviePathSetting:
@@ -76,7 +77,8 @@ def resolve_movie_paths(config: Config, data_folder: Path, file_path: Path | Non
 
 
 def need_clean(file_path: Path, file_name: str, file_ext: str) -> bool:
-    return should_clean(manager.config, manager.computed.can_clean, file_path, file_name, file_ext)
+    runtime = current_runtime()
+    return should_clean(runtime.config, runtime.computed.can_clean, file_path, file_name, file_ext)
 
 
 def should_clean(config: Config, can_clean: bool, file_path: Path, file_name: str, file_ext: str) -> bool:
@@ -119,7 +121,7 @@ def should_clean(config: Config, can_clean: bool, file_path: Path, file_name: st
 
 def deal_url(url: str, *, config: Config | None = None) -> tuple[str | None, str]:
     if config is None:
-        config = manager.config
+        config = current_runtime().config
     if "://" not in url:
         url = "https://" + url
     url = url.strip()

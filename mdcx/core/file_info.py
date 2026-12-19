@@ -8,12 +8,11 @@ import aiofiles.os
 
 from ..base.number import remove_escape_string
 from ..config.enums import CDChar
-from ..config.manager import manager
 from ..config.models import Config
 from ..models.log_buffer import LogBuffer
 from ..models.types import FileInfo
 from ..number import get_file_number, get_number_letters, is_uncensored
-from ..signals import signal
+from ..runtime import current_runtime
 from ..utils import split_path
 from ..utils.file import copy_file_async
 from ..utils.path import showFilePath
@@ -28,10 +27,11 @@ async def get_file_info_v2(
     override: Override | None = None,
     escape_strings: list[str] | None = None,
 ) -> FileInfo:
+    runtime = current_runtime()
     if config is None:
-        config = manager.config
+        config = runtime.config
     if escape_strings is None:
-        escape_strings = manager.computed.escape_string_list
+        escape_strings = runtime.computed.escape_string_list
     if override is None:
         override = Override()
     optional_data = {}
@@ -303,7 +303,7 @@ async def get_file_info_v2(
                         youma = youma_style
                         mosaic = "动漫"
             except Exception:
-                signal.show_traceback_log(traceback.format_exc())
+                runtime.events.show_traceback_log(traceback.format_exc())
 
         if not has_sub and await aiofiles.os.path.exists(nfo_old_path):
             try:
@@ -313,7 +313,7 @@ async def get_file_info_v2(
                     c_word = cnword_style  # 中文字幕影片后缀
                     has_sub = True
             except Exception:
-                signal.show_traceback_log(traceback.format_exc())
+                runtime.events.show_traceback_log(traceback.format_exc())
 
         # 查找字幕包目录字幕文件
         subtitle_add = config.subtitle_add
@@ -348,9 +348,9 @@ async def get_file_info_v2(
         file_show_name += cd_part
 
     except Exception:
-        signal.show_traceback_log(file_path)
-        signal.show_traceback_log(traceback.format_exc())
-        signal.show_log_text(traceback.format_exc())
+        runtime.events.show_traceback_log(file_path)
+        runtime.events.show_traceback_log(traceback.format_exc())
+        runtime.events.show_log_text(traceback.format_exc())
         LogBuffer.log().write("\n" + str(file_path))
         LogBuffer.log().write("\n" + traceback.format_exc())
 

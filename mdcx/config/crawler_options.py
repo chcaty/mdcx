@@ -5,6 +5,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from ..manual import ManualConfig
+from ..runtime import current_runtime
 from .enums import FieldRule, Switch, Website
 
 if TYPE_CHECKING:
@@ -40,6 +41,5 @@ class CrawlerOptions:
     @classmethod
     def standalone(cls, site: Website) -> "CrawlerOptions":
         """兼容直接构造单个爬虫的调用方，批次和命令行使用显式注入。"""
-        from .manager import manager
 
-        return cls.for_site(manager.config, site)
+        return cls.for_site(current_runtime().config, site)
