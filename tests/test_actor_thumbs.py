@@ -241,6 +241,32 @@ async def test_do_not_guess_identity(client, tmp_path, page):
     client.get_content.assert_not_called()
 
 
+@pytest.mark.asyncio
+async def test_mapped_profile_only_when_enabled(client, tmp_path, monkeypatch):
+    movie = CrawlersResult.empty()
+    photos = AsyncMock(return_value={})
+    actor = ActorThumbs(photos)
+    client.get_content.return_value = (_image(), "")
+    monkeypatch.setattr(resources, "actor_profile", lambda name: "https://www.javdatabase.com/idols/example-name/")
+    assert not await actor.local(["A"], {}, tmp_path, movie=movie)
+    client.get_content.assert_not_called()
+    photos.reset_mock()
+    movie.query_cast_photos = True
+    assert await actor.local(["A"], {}, tmp_path, movie=movie)
+    photos.assert_not_called()
+    client.get_content.assert_awaited_once_with("https://www.javdatabase.com/idolimages/thumb/example-name.webp")
+    monkeypatch.setattr(resources, "actor_profile", lambda name: "https://www.javdatabase.com.evil.test/idols/fake/")
+    assert not await actor.local(["B"], {}, tmp_path, movie=movie)
+    assert client.get_content.await_count == 1
+
+
+def test_existing_custom_profile_takes_priority(client, monkeypatch):
+    assert resources.actor_profile("咲月ひな") == "https://www.javdatabase.com/idols/hina-satsuki/"
+    custom = etree.fromstring('<actor><a jp="咲月ひな" keyword=",咲月ひな," href="https://example.test/"/></actor>')
+    monkeypatch.setattr(resources, "actor_mapping_data", custom)
+    assert resources.actor_profile("咲月ひな") == "https://example.test/"
+
+
 def _image(fmt="JPEG"):
     buffer = BytesIO()
     Image.new("RGB", (64, 96), "blue").save(buffer, fmt)

@@ -336,11 +336,8 @@ class FileScraper:
         ]
 
         # 仅当本站属于本片已启用的演员来源且还未请求，才允许缺头像时补查。
-        reduced.query_cast_photos = (
-            Website.JAVDATABASE in plan[CrawlerResultFields.ACTORS][0]
-            and Website.JAVDATABASE not in queried
-            and not task_input.appoint_url
-        )
+        if Website.JAVDATABASE in plan[CrawlerResultFields.ACTORS][0] and not task_input.appoint_url:
+            reduced.query_cast_photos = Website.JAVDATABASE not in queried
 
         # 需尽力收集的字段
         for data in all_res.values():
@@ -373,6 +370,8 @@ class FileScraper:
 
     async def cast_photos(self, data: CrawlersResult) -> dict[str, str]:
         """缺图时补查演职员表。已查询的站点直接复用作品页的头像候选。"""
+        if data.query_cast_photos is None:
+            return {}
         if not data.query_cast_photos:
             return data.actor_thumbs
         request = CrawlerInput.empty()

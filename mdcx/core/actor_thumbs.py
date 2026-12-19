@@ -274,8 +274,20 @@ class ActorThumbs:
         if not self._cast_photos:
             return
         config = manager.config
+        if data.query_cast_photos is not None:
+            for name in missing:
+                homepage = await asyncio.to_thread(resources.actor_profile, name)
+                match = re.fullmatch(r"https://www\.javdatabase\.com/idols/([a-z0-9-]+)/?", homepage)
+                if not match:
+                    continue
+                url = f"https://www.javdatabase.com/idolimages/thumb/{match[1]}.webp"
+                if profile_for_thumb(url) and (path := await self._download(folder, name, url)):
+                    paths[name] = jellyfin_path(path, config.nfo_actor_local_root, config.nfo_actor_jellyfin_root)
+                    LogBuffer.log().write(f"\n 已按映射表主页补齐演员头像 {name}")
+        aliases = {name: _aliases(name) for name in missing if name not in paths}
+        if not aliases:
+            return
         candidates = await self._cast_photos(data)
-        aliases = {name: _aliases(name) for name in missing}
         # 防止合集触发无界的资料页请求。
         profiles = {profile: url for url in candidates.values() if (profile := profile_for_thumb(url))}
         if not profiles or len(profiles) > 8:

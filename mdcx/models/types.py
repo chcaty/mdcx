@@ -367,7 +367,7 @@ class CrawlersResult(BaseCrawlerResult):
     actor_thumbs: dict[str, str] = field(default_factory=dict)
     fanza_id: str = ""
     thumb_fallback_sites: list[Website] = field(default_factory=list)
-    query_cast_photos: bool = False
+    query_cast_photos: bool | None = None  # None 未启用，False 已查询，True 可按需补查
 
     @classmethod
     def empty(cls) -> "CrawlersResult":

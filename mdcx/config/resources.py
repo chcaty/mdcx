@@ -2,6 +2,7 @@ import json
 import os
 import sys
 import traceback
+from functools import cached_property
 from pathlib import Path
 
 import zhconv
@@ -91,6 +92,30 @@ class Resources:
 
     def u(self, relative_path: str | Path):
         return self._userdata_base / relative_path
+
+    @cached_property
+    def _builtin_actor_profiles(self) -> dict[str, str]:
+        """旧版用户映射表可能还没有新增的演员。只读取内置主页，不改写用户表。"""
+        profiles = {}
+        try:
+            tree = etree.parse(
+                str(self.actor_map_backup_path), etree.XMLParser(resolve_entities=False, no_network=True)
+            )
+            for node in tree.xpath("//a[@jp and @href]"):
+                name, url = node.get("jp"), node.get("href")
+                if name in profiles and profiles[name] != url:
+                    profiles[name] = ""  # 同名不同人，不能用于头像匹配
+                else:
+                    profiles[name] = url
+        except (OSError, etree.XMLSyntaxError):
+            return {}
+        return profiles
+
+    def actor_profile(self, name: str) -> str:
+        actor = self.get_actor_data(name)
+        if actor["has_name"]:
+            return actor["href"] or ""
+        return self._builtin_actor_profiles.get(name, "")
 
     def get_actor_data(self, actor):
         # 初始化数据
