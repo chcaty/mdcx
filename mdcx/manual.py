@@ -480,6 +480,7 @@ class ManualConfig:
         "9sex": Website.AVSEX,
         "avsex": Website.AVSEX,
         "avsox": Website.AVSOX,
+        "avwho.com": Website.AVWHO,
         "dmm.co": Website.DMM,
         "fc2.com": Website.FC2,
         "fc2club": Website.FC2CLUB,

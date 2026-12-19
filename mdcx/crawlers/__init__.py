@@ -39,6 +39,7 @@ from . import (
     theporndb,
     xcity,
 )
+from .avwho import AvWhoCrawler
 from .base import get_crawler, register_crawler
 from .base.compat import get_v1_crawler, register_v1_crawler
 from .dmm_new import DmmCrawler
@@ -85,6 +86,7 @@ CRAWLER_FUNCS: list[tuple[Website, Callable]] = [
 ]
 
 
+register_crawler(AvWhoCrawler)
 register_crawler(DmmCrawler)
 register_crawler(JavCodeWikiCrawler)
 register_crawler(JavdbCrawler)

@@ -15,10 +15,13 @@ def split_number(number: str) -> tuple[str, str] | None:
 
 
 def normalize_number(number: str) -> str:
-    if parts := split_number(number):
+    # 同一分版也可能带不同宽度的补零，如 T38-069A 与 T38-00069A。
+    number = number.strip().upper()
+    suffix = number[-1] if re.search(r"\d[A-Z]$", number) else ""
+    if parts := split_number(number.removesuffix(suffix)):
         prefix, digits = parts
-        return prefix + (digits.lstrip("0") or "0")
-    return re.sub(r"[^A-Z0-9]", "", number.upper())
+        return prefix + (digits.lstrip("0") or "0") + suffix
+    return re.sub(r"[^A-Z0-9]", "", number)
 
 
 def numbers_match(expected: str, candidate: str) -> bool:

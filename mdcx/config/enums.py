@@ -488,6 +488,7 @@ class Website(Enum):
     AIRAV_CC = "airav_cc"
     AVSEX = "avsex"
     AVSOX = "avsox"
+    AVWHO = "avwho"
     CABLEAV = "cableav"
     CNMDB = "cnmdb"
     DMM = "dmm"
