@@ -1,4 +1,3 @@
-from asyncio import Event
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypedDict
@@ -32,12 +31,7 @@ class _Flags:
     again_dic: dict[Path, tuple[str, str, str]] = field(default_factory=dict)  # 待重新刮削的字典
     start_time: float = 0.0
     file_mode: FileMode = FileMode.Default  # 默认刮削待刮削目录
-    counting_order: int = 0  # 刮削顺序
     total_count: int = 0  # 总数
-    rest_now_begin_count: int = 0  # 本轮刮削开始统计的线程序号（实际-1）
-    sleep_end: Event = field(default_factory=Event)  # 本轮休眠标识
-    rest_next_begin_time: float = 0.0  # 下一轮开始时间
-    scrape_starting: int = 0  # 已进入过刮削流程的数量
     scrape_started: int = 0  # 已进入过刮削流程并开始的数量
     scrape_done: int = 0  # 已完成刮削数量
     succ_count: int = 0  # 成功数量
@@ -75,11 +69,7 @@ class _Flags:
 
     def reset(self) -> None:
         self.failed_list = []
-        self.counting_order = 0
         self.total_count = 0
-        self.rest_now_begin_count = 0
-        self.sleep_end.set()  # 初始状态为未休眠
-        self.scrape_starting = 0
         self.scrape_started = 0
         self.scrape_done = 0
         self.succ_count = 0

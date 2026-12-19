@@ -89,3 +89,80 @@ async def test_failure_drains_siblings_before_releasing_resources(tmp_path):
         with pytest.raises(ValueError, match="invalid input"):
             await worker.run()
     assert order == ["cancel", "close"]
+
+
+def empty_batch():
+    files = Mock(discover=AsyncMock(return_value=(Path("."), [])), clean=AsyncMock())
+    return Scraper(
+        ScrapeRequest(),
+        Mock(),
+        Config(switch_on=[]),
+        _Flags(),
+        Mock(stop=False),
+        files,
+        AsyncMock(),
+        Mock(),
+        AsyncMock(),
+    )
+
+
+@pytest.mark.asyncio
+async def test_cross_thread_pause_resume_and_cancellation_are_local():
+    first, second = empty_batch(), empty_batch()
+    first.control.pause()
+    paused = asyncio.create_task(first.run())
+    await asyncio.wait_for(second.run(), timeout=2)
+    first.files.discover.assert_not_called()
+    second.files.discover.assert_awaited_once()
+    await asyncio.to_thread(first.control.resume)
+    await asyncio.wait_for(paused, timeout=2)
+    first.files.discover.assert_awaited_once()
+    first.close.assert_awaited_once()
+    first.control.cancel()
+    with pytest.raises(RuntimeError):
+        await first.run()
+
+    first, second = empty_batch(), empty_batch()
+    first.control.pause()
+    second.control.pause()
+    a, b = asyncio.create_task(first.run()), asyncio.create_task(second.run())
+    await asyncio.sleep(0)
+    await asyncio.to_thread(first.control.cancel)
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(a, timeout=2)
+    first.close.assert_awaited_once()
+    first.after_batch.assert_not_called()
+    assert not b.done()
+    second.control.resume()
+    await asyncio.wait_for(b, timeout=2)
+    second.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_cancel_before_start_releases_resources():
+    batch = empty_batch()
+    batch.control.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await batch.run()
+    batch.close.assert_awaited_once()
+    batch.files.discover.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_rest_groups_drain_before_next_group():
+    from mdcx.config.enums import Switch
+
+    batch = empty_batch()
+    batch.config.switch_on = [Switch.REST_SCRAPE]
+    batch.config.rest_count = 2
+    finished = []
+
+    async def process(item):
+        if item[1] > 2:
+            assert set(finished) == {1, 2}
+        await asyncio.sleep(0)
+        finished.append(item[1])
+
+    batch.process_one_file = process
+    await batch._schedule([(Path(str(i)), i, 3) for i in range(1, 4)], 3)
+    assert finished[-1] == 3
