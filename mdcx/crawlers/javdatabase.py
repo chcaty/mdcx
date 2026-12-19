@@ -30,6 +30,23 @@ def _credits(html: Selector, detail_url: str, credits: str) -> tuple[list[str], 
     return names, thumbs
 
 
+def profile_for_thumb(url: str) -> str | None:
+    # 从已核对作品的演职员缩略图定位本站主页，不访问外部链接。
+    match = re.fullmatch(r"https://www\.javdatabase\.com/idolimages/thumb/([a-z0-9-]+)\.(?:webp|jpg|png)", url)
+    if match and match[1] not in {"default", "unknown", "placeholder", "noimage"}:
+        return f"https://www.javdatabase.com/idols/{match[1]}/"
+    return None
+
+
+def profile_japanese_name(url: str, html: str) -> str:
+    page = Selector(text=html)
+    canonical = page.css('link[rel="canonical"]::attr(href)').get("")
+    if canonical.rstrip("/") != url.rstrip("/"):
+        return ""
+    names = page.xpath('//b[normalize-space(.)="JP:"]/following-sibling::text()[1]').getall()
+    return names[0].strip() if len(names) == 1 else ""
+
+
 class JavDatabaseCrawler(BaseCrawler):
     @classmethod
     def site(cls) -> Website:

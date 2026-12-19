@@ -5,7 +5,7 @@ import json
 import re
 import time
 from collections import defaultdict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.parse import quote, urljoin, urlsplit
@@ -16,7 +16,9 @@ from parsel import Selector
 from ..config.enums import EmbyAction, ReadMode
 from ..config.manager import manager
 from ..config.resources import resources
+from ..crawlers.javdatabase import profile_for_thumb, profile_japanese_name
 from ..models.log_buffer import LogBuffer
+from ..models.types import CrawlersResult
 from .local_portraits import EXTENSIONS, MAX_BYTES, existing_portrait, jellyfin_path, save_portrait
 
 KRONE = "https://krone-web.jp/model/"
@@ -170,7 +172,10 @@ def _trusted_portrait(url: str) -> bool:
 class ActorThumbs:
     """A scrape batch shares each directory, including failed lookups."""
 
-    def __init__(self):
+    def __init__(self, cast_photos: Callable[[CrawlersResult], Awaitable[dict[str, str]]] | None = None):
+        self._cast_photos = cast_photos
+        self._profiles: dict[str, str] = {}
+        self._profile_locks = defaultdict(asyncio.Lock)
         self._indexes: dict[str, dict[str, str]] = {}
         self._lock = asyncio.Lock()
         self._index_locks = defaultdict(asyncio.Lock)
@@ -253,8 +258,50 @@ class ActorThumbs:
                         return image
         return None
 
+    async def _profile(self, url: str) -> str:
+        async with self._profile_locks[url]:
+            if url not in self._profiles:
+                try:
+                    async with self._downloads, asyncio.timeout(6):
+                        html, _ = await manager.computed.async_client.get_text(url)
+                    self._profiles[url] = _key(profile_japanese_name(url, html)) if html else ""
+                except Exception:
+                    self._profiles[url] = ""
+            return self._profiles[url]
+
+    async def _supplement(self, data: CrawlersResult, missing: list[str], folder: Path, paths: dict[str, str]) -> None:
+        """仅补缺失的头像，按资料页日文姓名匹配，严禁依赖演员排列顺序。"""
+        if not self._cast_photos:
+            return
+        config = manager.config
+        candidates = await self._cast_photos(data)
+        aliases = {name: _aliases(name) for name in missing}
+        # 防止合集触发无界的资料页请求。
+        profiles = {profile: url for url in candidates.values() if (profile := profile_for_thumb(url))}
+        if not profiles or len(profiles) > 8:
+            return
+        async with asyncio.TaskGroup() as group:
+            jobs = {
+                url: group.create_task(LogBuffer.child(self._profile, profile)) for profile, url in profiles.items()
+            }
+        matched = defaultdict(list)
+        for url, job in jobs.items():
+            names = [name for name, keys in aliases.items() if job.result() in keys]
+            if len(names) == 1:
+                matched[names[0]].append(url)
+        for name, urls in matched.items():
+            if len(urls) == 1 and (path := await self._download(folder, name, urls[0])):
+                paths[name] = jellyfin_path(path, config.nfo_actor_local_root, config.nfo_actor_jellyfin_root)
+                LogBuffer.log().write(f"\n JAVDatabase 日文名核对通过，已补齐头像 {name}")
+
     async def local(
-        self, names: list[str], supplied: dict[str, str], output_dir: Path, *, source_dir: Path | None = None
+        self,
+        names: list[str],
+        supplied: dict[str, str],
+        output_dir: Path,
+        *,
+        source_dir: Path | None = None,
+        movie: CrawlersResult | None = None,
     ) -> dict[str, str]:
         config = manager.config
         folder = output_dir / ".actors"
@@ -285,8 +332,6 @@ class ActorThumbs:
                 ):
                     # 只读更新不发起网络请求，保留已填写的头像。
                     return supplied[name]
-                else:
-                    LogBuffer.log().write(f"\n 缺少本地演员头像 {name}")
             except Exception as exc:
                 LogBuffer.log().write(f"\n 无法保存或映射演员头像 {name} ({exc})")
             return None
@@ -297,4 +342,15 @@ class ActorThumbs:
                 for name in dict.fromkeys(names)
                 if name and name != config.actor_no_name
             }
-        return {name: path for name, task in jobs.items() if (path := task.result())}
+        paths = {name: path for name, task in jobs.items() if (path := task.result())}
+        missing = [name for name in jobs if name not in paths]
+        if missing and movie and config.main_mode != 4 and EmbyAction.ACTOR_PHOTO_NET in config.emby_on:
+            try:
+                async with asyncio.timeout(12):
+                    await self._supplement(movie, missing, folder, paths)
+            except Exception as exc:
+                LogBuffer.log().write(f"\n 头像备用来源暂不可用 ({type(exc).__name__})")
+        for name in missing:
+            if name not in paths:
+                LogBuffer.log().write(f"\n 缺少本地演员头像 {name}")
+        return {name: paths[name] for name in jobs if name in paths}

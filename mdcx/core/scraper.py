@@ -71,7 +71,7 @@ class Scraper:
     def __init__(self, crawler_provider: "CrawlerProviderProtocol"):
         self.crawler_provider = crawler_provider
         self.file_scraper = FileScraper(manager.config, crawler_provider)
-        self.actor_thumbs = ActorThumbs()
+        self.actor_thumbs = ActorThumbs(self.file_scraper.cast_photos)
         self._file_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
     async def run(self, file_mode: FileMode, movie_list: list[Path] | None) -> None:

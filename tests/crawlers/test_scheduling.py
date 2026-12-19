@@ -90,6 +90,27 @@ async def test_single_rejects_wrong_number_except_explicit_detail_url():
 
 
 @pytest.mark.asyncio
+async def test_cast_photo_source_only_queried_when_enabled_and_needed():
+    calls = []
+
+    async def run(site, request):
+        calls.append(site)
+        if site == Website.JAVDATABASE:
+            return response(number="T38-069A", actor_thumbs={"wrong": "url"})
+        return response(number=request.number, title="Title", actors=["A"])
+
+    scraper = make_scraper(run, title=[Website.JAVBUS], actors=[Website.JAVBUS, Website.JAVDATABASE])
+    data = await scraper.run(task("T38-069"), FileMode.Default)
+    assert data and calls == [Website.JAVBUS]
+    assert not await scraper.cast_photos(data)
+    assert calls == [Website.JAVBUS, Website.JAVDATABASE]
+    scraper.config.website_youma.remove(Website.JAVDATABASE)
+    data = await scraper.run(task("OAE-320"), FileMode.Default)
+    assert data and not await scraper.cast_photos(data)
+    assert calls.count(Website.JAVDATABASE) == 1
+
+
+@pytest.mark.asyncio
 async def test_fields_overlap_without_racing_priority_or_starting_unused_fallbacks():
     slow = asyncio.Event()
     fast = asyncio.Event()

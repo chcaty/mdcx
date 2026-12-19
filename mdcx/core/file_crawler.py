@@ -335,6 +335,13 @@ class FileScraper:
             site for site in plan[CrawlerResultFields.THUMB][0] if site in has_thumb or site not in queried
         ]
 
+        # 仅当本站属于本片已启用的演员来源且还未请求，才允许缺头像时补查。
+        reduced.query_cast_photos = (
+            Website.JAVDATABASE in plan[CrawlerResultFields.ACTORS][0]
+            and Website.JAVDATABASE not in queried
+            and not task_input.appoint_url
+        )
+
         # 需尽力收集的字段
         for data in all_res.values():
             if data.fanza_id and not reduced.fanza_id:
@@ -363,6 +370,17 @@ class FileScraper:
         reduced.site_log = f"\n 🌐 [website] {'-> '.join(req_info)}"
 
         return reduced
+
+    async def cast_photos(self, data: CrawlersResult) -> dict[str, str]:
+        """缺图时补查演职员表。已查询的站点直接复用作品页的头像候选。"""
+        if not data.query_cast_photos:
+            return data.actor_thumbs
+        request = CrawlerInput.empty()
+        request.number = data.number
+        response = await self._call_crawler(request, Website.JAVDATABASE)
+        if not response.data or not numbers_match(data.number, response.data.number):
+            return {}
+        return response.data.actor_thumbs
 
     async def thumb_candidates(self, task: CrawlTask, result: CrawlersResult) -> AsyncIterator[tuple[str, str]]:
         """主图失效时按原分类和优先级复用已取得的链接，缺少链接再查站点。"""

@@ -192,6 +192,55 @@ async def test_restore_missing_actor_from_input_folder(client, tmp_path):
     assert Path(photos["A"]).read_bytes() == (source / "A.jpg").read_bytes()
 
 
+@pytest.mark.asyncio
+async def test_verified_profile_fallback_is_lazy_and_order_independent(client, tmp_path):
+    photos = AsyncMock(
+        return_value={
+            "Alpha": "https://www.javdatabase.com/idolimages/thumb/alpha.webp",
+            "Beta": "https://www.javdatabase.com/idolimages/thumb/beta.webp",
+            "Other": "https://invalid.example/idolimages/thumb/other.webp",
+        }
+    )
+    pages = client.get_text.side_effect
+
+    def profile(url):
+        if url in (KRONE, LIGHT):
+            return pages(url)
+        assert url.startswith("https://www.javdatabase.com/idols/")
+        name = "甲" if url.endswith("/alpha/") else "乙"
+        return f'<link rel="canonical" href="{url}"><p><b>JP:</b> {name} <br></p>', ""
+
+    client.get_text.side_effect = profile
+    client.get_content.return_value = (_image(), "")
+    actor = ActorThumbs(photos)
+    data = CrawlersResult.empty()
+    assert await actor.local(["瀬戸環奈"], {}, tmp_path, movie=data)
+    photos.assert_not_called()
+    result = await actor.local(["乙", "丙"], {}, tmp_path, movie=data)
+    assert list(result) == ["乙"] and Path(result["乙"]).is_file()
+    assert client.get_content.await_args.args[0].endswith("beta.webp")
+    assert client.get_text.await_count == 4
+    assert await actor.local(["甲"], {}, tmp_path, movie=data)
+    assert client.get_text.await_count == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "page",
+    [
+        '<link rel="canonical" href="https://example.com/"><b>JP:</b>甲',
+        '<link rel="canonical" href="{url}"><b>JP:</b>乙<p>甲</p>',
+        '<link rel="canonical" href="{url}"><b>JP:</b>甲<br><b>JP:</b>乙',
+    ],
+)
+async def test_do_not_guess_identity(client, tmp_path, page):
+    photos = AsyncMock(return_value={"A": "https://www.javdatabase.com/idolimages/thumb/alpha.webp"})
+    actor = ActorThumbs(photos)
+    client.get_text.side_effect = lambda url: (page.format(url=url), "")
+    assert not await actor.local(["甲"], {}, tmp_path, movie=CrawlersResult.empty())
+    client.get_content.assert_not_called()
+
+
 def _image(fmt="JPEG"):
     buffer = BytesIO()
     Image.new("RGB", (64, 96), "blue").save(buffer, fmt)

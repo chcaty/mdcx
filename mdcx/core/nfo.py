@@ -83,7 +83,9 @@ async def prepare_actor_thumbs(
     thumbs = data.actor_thumbs.copy() if online or config.main_mode == 4 else {}
     try:
         if config.nfo_actor_local:
-            return await (portraits or ActorThumbs()).local(actors, thumbs, output_dir, source_dir=source_dir)
+            return await (portraits or ActorThumbs()).local(
+                actors, thumbs, output_dir, source_dir=source_dir, movie=data
+            )
         if online and config.main_mode != 4:
             missing = [name for name in actors if name not in thumbs]
             if missing:
