@@ -1,3 +1,5 @@
+from urllib.parse import urljoin
+
 from lxml import etree
 
 from ..config.enums import FieldRule, Website
@@ -6,9 +8,8 @@ from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_val
 
 
 def getTitle(html):  # 获取标题
-    result = html.xpath("//h1/text()")
-    result = result[1] if result else ""
-    return result
+    parts = [text.strip() for text in html.xpath("//h1/text()") if text.strip()]
+    return parts[-1] if parts and (len(parts) > 1 or html.xpath("//h1/*")) else ""
 
 
 def getNum(html):  # 获取番号
@@ -32,9 +33,7 @@ def getExtraFanart(html):  # 获取剧照
 
 def getStudio(html):  # 使用卖家作为厂家
     result = html.xpath('//div[@class="col-8"]/text()')
-    if result:
-        result = result[0].strip()
-    return result
+    return result[0].strip() if result else ""
 
 
 def getTag(html):  # 获取标签
@@ -93,7 +92,7 @@ class Fc2hubCrawler(BaseCrawler):
                 language_not_jp = ["/tw/", "/ko/", "/en/"]
                 for url in real_urls:
                     if all(la not in url for la in language_not_jp):
-                        real_url = url
+                        real_url = urljoin(url_search, url)
                         break
         if real_url:
             ctx.debug(f"番号地址: {real_url} ")

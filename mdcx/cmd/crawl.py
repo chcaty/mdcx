@@ -1,6 +1,5 @@
 import asyncio
 import json
-import os
 from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated
@@ -22,7 +21,6 @@ from ..web_async import AsyncWebClient
 
 app = typer.Typer(help="爬虫调试工具", context_settings={"help_option_names": ["-h", "--help"]})
 console = Console()
-os.environ["MDCX_SHOW_BROWSER"] = "1"  # 显示浏览器界面
 
 proxy_help = "代理地址 (例如: http://127.0.0.1:7890). 如未指定将加载 config 设置"
 
@@ -225,7 +223,7 @@ async def _fetch_async(
         log_fn=lambda msg: console.print(f"[dim][AsyncWebClient] {msg}[/dim]"),
     )
 
-    browser_provider = BrowserProvider(manager.config)
+    browser_provider = BrowserProvider(manager.config, visible=use_browser)
 
     try:
         with Progress(
@@ -242,6 +240,7 @@ async def _fetch_async(
                     base_url=manager.config.get_site_url(website),
                     browser=await browser_provider.get_browser() if use_browser else None,
                 )
+                crawler.browser_visible = use_browser
                 crawler_input = CrawlerInput.empty()
                 crawler_input.appoint_url = url
                 progress.update(task, description="正在请求详情页...")

@@ -1,4 +1,5 @@
 import re
+from urllib.parse import urljoin
 
 from lxml import etree
 
@@ -48,12 +49,12 @@ def get_real_url(html, number):
     return url
 
 
-def get_cover(html):
+def get_cover(html, base_url):
     result = re.findall(r'class="player-cover" ><a><img src="([^"]+)', html)
     if result:
         result = result[0]
         if "http" not in result:
-            result = "https://7mmtv.tv" + result
+            result = urljoin(base_url, result)
     return result if result else ""
 
 
@@ -185,6 +186,7 @@ class MmtvCrawler(BaseCrawler):
             detail_page = etree.fromstring(response, etree.HTMLParser())
             real_url = get_real_url(detail_page, number)
             if real_url:
+                real_url = urljoin(search_url, real_url)
                 ctx.debug(f"番号地址: {real_url} ")
             else:
                 raise CralwerException("搜索结果: 未匹配到番号！")
@@ -196,7 +198,7 @@ class MmtvCrawler(BaseCrawler):
             if not title:
                 raise CralwerException("数据获取失败: 未获取到title！")
             actor = get_actor(html_info, title, file_path)
-            cover_url = get_cover(html_content)
+            cover_url = get_cover(html_content, real_url)
             outline, originalplot = get_outline(html_info)
             year = get_year(release)
             director = get_director(html_info)

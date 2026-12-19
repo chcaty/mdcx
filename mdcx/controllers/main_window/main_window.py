@@ -1925,7 +1925,9 @@ class MyMAinWindow(QMainWindow):
             return
         site = Website(site)
         self.Ui.lineEdit_site_custom_url.setText(manager.config.get_site_url(site))
-        self.Ui.checkBox_site_use_browser.setChecked(manager.config.get_site_config(site).use_browser)
+        settings = manager.config.get_site_config(site)
+        self.Ui.checkBox_site_use_browser.setChecked(settings.use_browser)
+        self.Ui.checkBox_site_show_browser.setChecked(settings.show_browser)
 
     # 切换配置
     def config_file_change(self, new_config_file: str):

@@ -1,31 +1,24 @@
 import re
+from urllib.parse import urljoin
 
 from lxml import etree
 
 from ..config.enums import Website
+from ..number import numbers_match
 from .base import Context, CralwerException, CrawlerData, LocalizedCrawler, split_values
 
 
 def get_real_url(html, number, domain_2):
-    real_url = ""
-    new_number = number.strip().replace("-", "").upper() + " "
-    result = html.xpath('//div[@id="video_title"]/h3/a/text()')
-
-    for each in result:
-        if new_number in each.replace("-", "").upper():
-            real_url = html.xpath('//div[@id="video_title"]/h3/a[contains(text(), $title)]/@href', title=each)[0]
-            real_url = domain_2[:-3] + real_url
-            return real_url
-    result = html.xpath('//a[contains(@href, "/?v=jav")]/@title')
-
-    for each in result:
-        if new_number in each.replace("-", "").upper():
-            real_url = html.xpath("//a[@title=$title]/@href", title=each)[0]
-            real_url = domain_2 + real_url[1:]
-            if "ブルーレイディスク" not in each:
-                return real_url
-    if real_url:
-        return real_url
+    fallback = ""
+    for link in html.xpath('//div[@id="video_title"]/h3/a[@href] | //a[contains(@href, "?v=jav") and @title]'):
+        name = (link.get("title") or link.xpath("string(.)")).strip()
+        if not name or not numbers_match(number, name.split()[0]):
+            continue
+        href = urljoin(domain_2 + "/", link.get("href"))
+        if "ブルーレイディスク" not in name:
+            return href
+        fallback = href
+    return fallback
 
 
 def get_title(html):
@@ -142,10 +135,6 @@ class JavLibraryCrawler(LocalizedCrawler):
             url_search = javlibrary_url + number
             ctx.debug(f"搜索地址: {url_search} ")
             html_search = await self._request_text(ctx, url_search, search=True, use_proxy=use_proxy)
-            # 判断返回内容是否有问题
-            if "Cloudflare" in html_search:
-                real_url = ""
-                raise CralwerException("搜索结果: 被 Cloudflare 5 秒盾拦截！")
             # 获取链接
             html = etree.fromstring(html_search, etree.HTMLParser())
             real_url = get_real_url(html, number, domain_2)
@@ -154,15 +143,13 @@ class JavLibraryCrawler(LocalizedCrawler):
         if real_url:
             ctx.debug(f"番号地址: {real_url} ")
             html_info = await self._request_text(ctx, real_url, use_proxy=use_proxy)
-            # 判断返回内容是否有问题
-            if "Cloudflare" in html_info:
-                real_url = ""
-                raise CralwerException("搜索结果: 被 Cloudflare 5 秒盾拦截！")
             html_detail = etree.fromstring(html_info, etree.HTMLParser())
             title = get_title(html_detail)
             if not title:
                 raise CralwerException("数据获取失败: 未获取到标题！")
             web_number = get_number(html_detail, number)
+            if not ctx.input.appoint_url and number and not numbers_match(number, web_number):
+                raise CralwerException(f"JavLibrary 详情页番号不符，预期 {number}，实际 {web_number}")
             title = title.replace(web_number + " ", "")  # 去掉标题里的番号
             actor = get_actor(html_detail)  # 获取actor
             cover_url = get_cover(html_detail)  # 获取cover

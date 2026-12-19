@@ -11,8 +11,9 @@ if TYPE_CHECKING:
 
 
 class BrowserProvider:
-    def __init__(self, config: "Config"):
+    def __init__(self, config: "Config", *, visible: bool = False):
         self.config = config
+        self.visible = visible or bool(os.getenv("MDCX_SHOW_BROWSER"))
         self.playwright = None
         self.default_browser = None
         self.lock = asyncio.Lock()
@@ -26,7 +27,7 @@ class BrowserProvider:
             if self.default_browser is None:
                 self.default_browser = await self.playwright.chromium.launch(
                     channel="chrome",
-                    headless=os.getenv("MDCX_SHOW_BROWSER") is None,
+                    headless=not self.visible,
                     args=["--do-not-de-elevate"],
                 )
         return self.default_browser

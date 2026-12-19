@@ -1,8 +1,10 @@
 import re
+from urllib.parse import urljoin
 
 from lxml import etree
 
 from ..config.enums import Website
+from ..number import numbers_match
 from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
 
 
@@ -68,8 +70,11 @@ class AiravCrawler(BaseCrawler):
     async def getOutline(self, ctx: Context, html, language, real_url):
         if language == "zh_cn":
             real_url = real_url.replace("cn.airav.wiki", "www.airav.wiki").replace("zh_CN", "zh_TW")
-            html_content, error = await self.async_client.get_text(real_url)
-            if html_content is not None:
+            try:
+                html_content = await self._request_text(ctx, real_url)
+            except CralwerException as exc:
+                ctx.debug(f"繁体简介不可用，保留原页面 {exc}")
+            else:
                 html = etree.fromstring(html_content, etree.HTMLParser())
 
         result = str(html.xpath('//div[@class="synopsis"]/p/text()')).strip(" ['']")
@@ -106,7 +111,7 @@ class AiravCrawler(BaseCrawler):
                 number1=number,
             )
             if real_url:
-                real_url = airav_url + real_url[0]
+                real_url = urljoin(airav_url, real_url[0])
             else:
                 raise CralwerException("搜索结果: 未匹配到番号！")
         if real_url:
@@ -117,6 +122,8 @@ class AiravCrawler(BaseCrawler):
             if not title:
                 raise CralwerException("数据获取失败: 未获取到title！")
             web_number = getWebNumber(html_info)  # 获取番号，用来替换标题里的番号
+            if web_number and not appoint_url and not numbers_match(number, web_number):
+                raise CralwerException(f"AirAV 详情页番号不符，预期 {number}，实际 {web_number}")
             title = title.replace(web_number, "").strip()
             actor = getActor(html_info)  # 获取actor
             cover_url = getCover(html_info)  # 获取cover

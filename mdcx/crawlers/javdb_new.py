@@ -1,8 +1,10 @@
 import re
+from http.cookies import CookieError, SimpleCookie
 from typing import override
 from urllib.parse import urljoin
 
 from parsel import Selector
+from patchright._impl._api_structures import SetCookieParam
 
 from ..config.manager import manager
 from ..config.models import Website
@@ -140,6 +142,18 @@ class JavdbCrawler(BaseCrawler):
             return {"cookie": manager.config.javdb}
 
     @override
+    def _get_cookies_browser(self, ctx) -> list[SetCookieParam] | None:
+        if not manager.config.javdb:
+            return None
+        cookies = SimpleCookie()
+        try:
+            cookies.load(manager.config.javdb)
+        except CookieError:
+            ctx.debug("JavDB 的 Cookie 格式无效")
+            return None
+        return [SetCookieParam(name=k, value=v.value, url=self.base_url + "/") for k, v in cookies.items()]
+
+    @override
     async def _generate_search_url(self, ctx) -> list[str]:
         number = ctx.input.number.strip()
 
@@ -164,8 +178,6 @@ class JavdbCrawler(BaseCrawler):
             raise CralwerException(
                 f"由于版权限制，javdb网站禁止了日本IP的访问！！请更换日本以外代理！点击 {search_url} 查看详情！"
             )
-        if "ray-id" in html_text:
-            raise CralwerException("搜索结果: 被 Cloudflare 5 秒盾拦截！请尝试更换cookie！")
 
         # 获取搜索结果
         res_list = html.css("a.box[href]")

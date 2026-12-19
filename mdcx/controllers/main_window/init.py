@@ -105,6 +105,8 @@ def Init_Ui(self: "MyMAinWindow"):
     self.Ui.pushButton_scraper_failed_list.hide()
     self.Ui.pushButton_save_failed_list.hide()
     self.Ui.comboBox_custom_website.addItems(ManualConfig.SUPPORTED_WEBSITES)
+    self.Ui.checkBox_site_show_browser.setEnabled(False)
+    self.Ui.checkBox_site_use_browser.toggled.connect(self.Ui.checkBox_site_show_browser.setEnabled)
     for site in ("javcodewiki", "voiceavi", "javdatabase", "avwho"):
         if self.Ui.comboBox_website_all.findText(site) < 0:
             self.Ui.comboBox_website_all.addItem(site)

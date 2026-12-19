@@ -1,4 +1,5 @@
 import re
+from urllib.parse import urljoin
 
 from lxml import etree
 
@@ -121,9 +122,9 @@ def get_real_url(html, number):
         temp_title = each.xpath('div/h4[contains(@class,"truncate")]/text()')
         temp_url = each.get("href")
         temp_poster = each.xpath('div[@class="relative overflow-hidden rounded-t-md"]/img/@src')
-        if temp_title:
+        if temp_title and temp_url:
             temp_title = temp_title[0]
-            if temp_title.upper().startswith(number.upper()) or (
+            if re.match(rf"{re.escape(number)}(?![A-Z0-9])", temp_title, re.I) or (
                 f"{number.upper()}-" in temp_title.upper() and temp_title[:1].isdigit()
             ):
                 # https://9sex.tv/web/video?id=317900
@@ -131,8 +132,7 @@ def get_real_url(html, number):
                 real_url = temp_url
                 poster_url = temp_poster[0] if temp_poster else ""
                 return real_url, poster_url
-    else:
-        return ""
+    return "", ""
 
 
 class AvsexCrawler(BaseCrawler):
@@ -172,6 +172,10 @@ class AvsexCrawler(BaseCrawler):
             html_search = await self._request_text(ctx, url_search, search=True)
             html = etree.fromstring(html_search, etree.HTMLParser())
             real_url, poster_url = get_real_url(html, number)
+            if real_url:
+                real_url = urljoin(url_search, real_url)
+            if poster_url:
+                poster_url = urljoin(url_search, poster_url)
             if not real_url:
                 raise CralwerException("搜索结果: 未匹配到番号！")
         if real_url:

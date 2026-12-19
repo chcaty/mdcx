@@ -198,15 +198,17 @@ class JavDayCrawler(BaseCrawler):
         if not real_url:
             debug_info = "未找到可搜索的番号"
             total_number_list = number_list + filename_list
-            number_list_new = list(set(total_number_list))
-            number_list_new.sort(key=total_number_list.index)
+            number_list_new = list(dict.fromkeys(total_number_list))
             for number in number_list_new:
                 testNumberUrl = javday_url + f"/videos/{number}/"
                 debug_info = f'搜索地址: {testNumberUrl} {{"wd": {number}}}'
                 ctx.debug(debug_info)
-                html_content, error = await self.async_client.get_text(testNumberUrl)
-                if html_content is None:
-                    debug_info = f"网络请求错误: {error}"
+                try:
+                    html_content = await self._request_text(ctx, testNumberUrl)
+                except CralwerException as exc:
+                    debug_info = str(exc)
+                    if "HTTP 403" in debug_info or "安全验证未完成" in debug_info:
+                        raise
                     ctx.debug(debug_info)
                 else:
                     if "你似乎來到了沒有視頻存在的荒原" in html_content:

@@ -1,5 +1,6 @@
 import re
 from datetime import datetime
+from urllib.parse import urljoin
 
 from lxml import etree
 
@@ -49,7 +50,7 @@ def get_real_url(html, number_list):
     for each in item_list:
         detail_url = each.get("href")
         # lazyload属性容易改变，去掉也能拿到结果
-        title = each.xpath("img[@class]/@alt")[0]
+        title = each.xpath("string(img[@class]/@alt)")
         if title and detail_url:
             for n in number_list:
                 temp_n = re.sub(r"[\W_]", "", n).upper()
@@ -85,17 +86,16 @@ class MadouquCrawler(BaseCrawler):
             for each in n_list:
                 real_url = f"{madouqu_url}/?s={each}"
                 ctx.debug(f"请求地址: {real_url} ")
-                response = await self._request_text(ctx, real_url)
+                response = await self._request_text(ctx, real_url, search=True)
                 search_page = etree.fromstring(response, etree.HTMLParser())
                 result, number, title, real_url = get_real_url(search_page, n_list)
                 if result:
+                    real_url = urljoin(madouqu_url, real_url)
                     break
             else:
                 raise CralwerException("没有匹配的搜索结果")
         ctx.debug(f"番号地址: {real_url} ")
-        response, error = await self.async_client.get_text(real_url)
-        if response is None:
-            raise CralwerException(f"没有找到数据 {error} ")
+        response = await self._request_text(ctx, real_url)
         detail_page = etree.fromstring(response, etree.HTMLParser())
         number, title, actor, cover_url, studio, release, year = get_detail_info(detail_page, number, file_path)
         if not title:

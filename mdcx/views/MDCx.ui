@@ -20864,6 +20864,16 @@
                             </property>
                           </widget>
                         </item>
+                        <item row="5" column="0">
+                          <widget class="QCheckBox" name="checkBox_site_show_browser">
+                            <property name="text">
+                              <string>显示验证窗口</string>
+                            </property>
+                            <property name="toolTip">
+                              <string>允许在独立 Chrome 窗口手动完成安全验证，最多等待 60 秒。仅在本批任务内保留会话。</string>
+                            </property>
+                          </widget>
+                        </item>
                         <item row="5" column="1">
                           <widget class="QCheckBox" name="checkBox_site_use_browser">
                             <property name="text">

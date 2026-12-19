@@ -3,19 +3,19 @@ import traceback
 from abc import ABC, abstractmethod
 from asyncio import Lock
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, Literal, Never
+from typing import Any, Literal, Never
+from urllib.parse import urlsplit
 
 from parsel import Selector
 from patchright._impl._api_structures import SetCookieParam
-from patchright.async_api import Browser, BrowserContext
+from patchright.async_api import Browser, BrowserContext, Response
+from patchright.async_api import TimeoutError as BrowserTimeout
 
 from mdcx.config.models import Website
 from mdcx.models.types import CrawlerInput, CrawlerResponse, CrawlerResult
+from mdcx.web_async import AsyncWebClient, forbidden_reason, is_verification_page
 
 from .types import Context, CralwerException, CrawlerData
-
-if TYPE_CHECKING:
-    from mdcx.web_async import AsyncWebClient
 
 
 class GenericBaseCrawler[T: Context = Context](ABC):
@@ -43,6 +43,7 @@ class GenericBaseCrawler[T: Context = Context](ABC):
         self.base_url: str = base_url.rstrip("/") or self.base_url_()
         self.lock = Lock()
         self.browser = browser
+        self.browser_visible = False
         """此实例会被多个 Crawler 复用, 其生命周期由调用方负责管理. 但创建的 Context 由每个 Crawler 独立管理."""
         self._browser_context: BrowserContext | None = None
 
@@ -50,6 +51,7 @@ class GenericBaseCrawler[T: Context = Context](ABC):
         """释放资源, 如关闭浏览器上下文等."""
         if self._browser_context is not None:
             await self._browser_context.close()
+            self._browser_context = None
 
     @classmethod
     @abstractmethod
@@ -106,7 +108,10 @@ class GenericBaseCrawler[T: Context = Context](ABC):
             ctx.debug_info.search_urls = [*(ctx.debug_info.search_urls or []), url]
         else:
             ctx.debug_info.detail_urls = [*(ctx.debug_info.detail_urls or []), url]
-        html, error = await self.async_client.get_text(url, **options)
+        if self.browser is not None and options.keys() <= {"use_proxy"}:
+            html, error = await self._browser_fetch(ctx, url, use_proxy=options.get("use_proxy", True))
+        else:
+            html, error = await self.async_client.get_text(url, **options)
         if html is None:
             raise CralwerException(f"网络请求错误: {error}")
         return html
@@ -216,45 +221,85 @@ class GenericBaseCrawler[T: Context = Context](ABC):
         """
         return res
 
-    async def _fetch_search(self, ctx: T, url: str, use_browser: bool | None = False) -> tuple[str | None, str]:
+    async def _fetch_search(self, ctx: T, url: str, use_browser: bool | None = None) -> tuple[str | None, str]:
         """
         获取搜索页. 此方法不应抛出异常.
         """
         return await self._fetch(ctx, url, use_browser)
 
-    async def _fetch_detail(self, ctx: T, url: str, use_browser: bool | None = False) -> tuple[str | None, str]:
+    async def _fetch_detail(self, ctx: T, url: str, use_browser: bool | None = None) -> tuple[str | None, str]:
         """
         获取详情页. 此方法不应抛出异常.
         """
         return await self._fetch(ctx, url, use_browser)
 
     async def _fetch(self, ctx: T, url: str, use_browser: bool | None) -> tuple[str | None, str]:
-        if use_browser is not False:
+        if use_browser is True or (use_browser is None and self.browser is not None):
             content, error = await self._browser_fetch(ctx, url)
-            if content is not None:
+            if use_browser is True or content is not None or not error.startswith("浏览器请求失败"):
                 return content, error
-            if use_browser is True:
-                return None, f"强制使用浏览器请求但失败: {error=}"
+            ctx.debug(f"浏览器未能加载页面，改用 HTTP 请求 {error}")
         return await self.async_client.get_text(url, headers=self._get_headers(ctx), cookies=self._get_cookies(ctx))
 
     async def _browser_fetch(
         self,
         ctx: T,
         url: str,
-        wait_until: Literal["commit", "domcontentloaded", "load", "networkidle"] | None = "load",
+        wait_until: Literal["commit", "domcontentloaded", "load", "networkidle"] | None = "domcontentloaded",
+        *,
+        use_proxy: bool = True,
     ) -> tuple[str | None, str]:
-        if not await self._init_browser_context(ctx, self._get_cookies_browser(ctx)):
+        if urlsplit(url).scheme not in ("http", "https"):
+            return None, "浏览器仅支持 HTTP 和 HTTPS 站点"
+        if not await self._init_browser_context(ctx, self._get_cookies_browser(ctx), use_proxy=use_proxy):
             return None, "浏览器初始化失败"
         assert self._browser_context is not None
         try:
             async with await self._browser_context.new_page() as page:
-                await page.goto(url, wait_until=wait_until)
-                content = await page.content()
-                return content, ""
+                # 验证可能导致主文档重新导航。只看主文档，忽略广告或其他子资源的响应。
+                document: Response | None = None
+
+                def on_response(response: Response):
+                    nonlocal document
+                    if response.request.is_navigation_request() and response.frame == page.main_frame:
+                        document = response
+
+                page.on("response", on_response)
+                await page.goto(url, wait_until=wait_until, timeout=15000)
+                for attempt in range(2):
+                    if document is None:
+                        return None, "浏览器未收到主文档响应"
+                    content = await page.content()
+                    status = document.status
+                    headers = document.headers
+                    if headers.get("cf-mitigated") == "challenge" or is_verification_page(content):
+                        denied = f"HTTP {status}（Cloudflare 安全验证未完成）"
+                        if attempt:
+                            return None, denied
+                        # 不点击、填写或提交验证表单，等待正常页面加载或用户完成验证。
+                        ctx.debug("浏览器正在等待站点安全验证")
+                        try:
+                            await page.wait_for_event(
+                                "framenavigated",
+                                predicate=lambda frame: frame == page.main_frame,
+                                timeout=60000 if self.browser_visible else 5000,
+                            )
+                            await page.wait_for_load_state("domcontentloaded", timeout=10000)
+                        except BrowserTimeout:
+                            return None, denied
+                        continue
+                    if status == 403:
+                        return None, f"HTTP 403（{forbidden_reason(content, headers.get('server', ''))}）"
+                    if status >= 400:
+                        return None, f"HTTP {status}"
+                    return content, ""
+                return None, "站点安全验证未完成"
         except Exception as e:
             return None, f"浏览器请求失败: {e}"
 
-    async def _init_browser_context(self, ctx: T, cookies: Sequence[SetCookieParam] | None = None) -> bool:
+    async def _init_browser_context(
+        self, ctx: T, cookies: Sequence[SetCookieParam] | None = None, *, use_proxy: bool = True
+    ) -> bool:
         if self.browser is None:
             return False
         if self._browser_context is not None:
@@ -263,12 +308,17 @@ class GenericBaseCrawler[T: Context = Context](ABC):
             if self._browser_context is not None:
                 return True
             try:
-                context = await self.browser.new_context(ignore_https_errors=True)
+                proxy = self.async_client.proxy if use_proxy else None
+                context = await self.browser.new_context(proxy={"server": proxy} if proxy else None)
                 if cookies:
-                    await context.add_cookies(cookies)
+                    try:
+                        await context.add_cookies(cookies)
+                    except Exception:
+                        await context.close()
+                        raise
                 self._browser_context = context
             except Exception as e:
-                ctx.debug(f"创建浏览器上下文失败: {e}")
+                ctx.debug(f"创建浏览器上下文失败: {type(e).__name__}")
                 return False
         return True
 

@@ -5,6 +5,7 @@ import urllib.parse
 from lxml import etree
 
 from ..config.enums import Website
+from ..number import numbers_match
 from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
 
 
@@ -163,6 +164,9 @@ class AiravCcCrawler(BaseCrawler):
             if "�" in temp_str:
                 debug_info = f"{number} 请求 airav_cc 返回内容存在乱码 �"
                 raise CralwerException(debug_info)
+            web_number = get_web_number(html_info)
+            if web_number and not appoint_url and not numbers_match(number, web_number):
+                raise CralwerException(f"AirAV_CC 详情页番号不符，预期 {number}，实际 {web_number}")
             number = get_number(html_info, number)
             release = get_release(html_info)
             year = get_year(release)

@@ -1,4 +1,5 @@
 import re
+from urllib.parse import urljoin
 
 from lxml import etree
 
@@ -37,10 +38,10 @@ def get_studio(html):
     return result.strip()
 
 
-def get_extrafanart(html):
+def get_extrafanart(html, base_url):
     result = html.xpath('//div[@id="stills"]/div/img/@src')
     for i in range(len(result)):
-        result[i] = "https://lulubar.co" + result[i]
+        result[i] = urljoin(base_url, result[i])
     return result
 
 
@@ -80,10 +81,10 @@ def get_tag(html):
     return ",".join(new_list)
 
 
-def get_cover(html):
+def get_cover(html, base_url):
     result = html.xpath('//a[@class="notVipAd imgBoxW position-relative d-block"]/img/@src')
     cover = result[0] if result else ""
-    return f"https://lulubar.co{cover}" if cover and "http" not in cover else cover
+    return urljoin(base_url, cover) if cover else ""
 
 
 def get_outline(html):
@@ -91,18 +92,14 @@ def get_outline(html):
     return a[0] if a else ""
 
 
-def get_real_url(html, number):
+def get_real_url(html, number, base_url):
     result = html.xpath('//a[@class="imgBoxW"]')
     for each in result:
         href = each.get("href")
         title = each.xpath("img/@alt")
         poster = each.xpath("img/@src")
-        if title and title[0].startswith(number.lower()) and href:
-            poster = f"https://lulubar.co{poster[0]}" if poster else ""
-            return (
-                "https://lulubar.co" + href,
-                f"https://lulubar.co{poster}" if poster and "http" not in poster else poster,
-            )
+        if title and href and re.match(rf"{re.escape(number)}(?![a-z0-9])", title[0], re.I):
+            return urljoin(base_url, href), urljoin(base_url, poster[0]) if poster else ""
     return "", ""
 
 
@@ -131,7 +128,7 @@ class LulubarCrawler(BaseCrawler):
             ctx.debug(f"搜索地址: {url_search} ")
             html_search = await self._request_text(ctx, url_search, search=True)
             html = etree.fromstring(html_search, etree.HTMLParser())
-            real_url, poster = get_real_url(html, number)
+            real_url, poster = get_real_url(html, number, url_search)
             if not real_url:
                 raise CralwerException("搜索结果: 未匹配到番号！")
         if real_url:
@@ -143,7 +140,7 @@ class LulubarCrawler(BaseCrawler):
                 raise CralwerException("数据获取失败: 未获取到 title！")
             outline = get_outline(html_info)
             actor = get_actor(html_info)
-            cover_url = get_cover(html_info)
+            cover_url = get_cover(html_info, real_url)
             release = get_release(html_info)
             year = get_year(release)
             runtime = ""
@@ -153,7 +150,7 @@ class LulubarCrawler(BaseCrawler):
             director = ""
             studio = get_studio(html_info)
             publisher = ""
-            extrafanart = get_extrafanart(html_info)
+            extrafanart = get_extrafanart(html_info, real_url)
             trailer = ""
             mosaic = get_mosaic(html_info)
             return CrawlerData(
