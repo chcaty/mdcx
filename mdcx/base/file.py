@@ -381,16 +381,6 @@ async def get_movie_list(file_mode: FileMode, movie_path: Path, ignore_dirs: lis
             count_all = len(movie_list)
             signal.show_log_text(" 📺 Find " + str(count_all) + " movies")
 
-    elif file_mode == FileMode.Single:  # 刮削单文件（工具页面）
-        file_path = Flags.single_file_path
-        if not await aiofiles.os.path.exists(file_path):
-            signal.show_log_text(" 🔴 Movie file does not exist!")
-        else:
-            movie_list.append(file_path)  # 把文件路径添加到movie_list
-            signal.show_log_text(f" 🖥 File path: {file_path}")
-            if Flags.appoint_url:
-                signal.show_log_text(" 🌐 File url: " + Flags.appoint_url)
-
     return movie_list
 
 

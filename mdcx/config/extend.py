@@ -113,7 +113,9 @@ def need_clean(file_path: Path, file_name: str, file_ext: str) -> bool:
     return False
 
 
-def deal_url(url: str) -> tuple[str | None, str]:
+def deal_url(url: str, *, config: Config | None = None) -> tuple[str | None, str]:
+    if config is None:
+        config = manager.config
     if "://" not in url:
         url = "https://" + url
     url = url.strip()
@@ -123,7 +125,7 @@ def deal_url(url: str) -> tuple[str | None, str]:
 
     # 自定义的网址
     for site in Website:
-        if (r := manager.config.site_configs.get(site)) and r.custom_url:
+        if (r := config.site_configs.get(site)) and r.custom_url:
             if str(r.custom_url) in url:
                 return site.value, url
 

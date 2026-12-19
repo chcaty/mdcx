@@ -19,10 +19,6 @@ class FileDoneDict(TypedDict):
 
 @dataclass
 class _Flags:
-    # 指定刮削 #todo 改为传参
-    appoint_url: str = ""
-    website_name: str = ""
-
     # 刮削相关
     rest_time_convert: int = 0
     rest_time_convert_: int = 0
@@ -33,7 +29,6 @@ class _Flags:
     count_claw: int = 0  # 批量刮削次数
     can_save_remain: bool = False  # 保存剩余任务
     remain_list: list[Path] = field(default_factory=list)
-    new_again_dic: dict[Path, tuple[str, str, str]] = field(default_factory=dict)
     again_dic: dict[Path, tuple[str, str, str]] = field(default_factory=dict)  # 待重新刮削的字典
     start_time: float = 0.0
     file_mode: FileMode = FileMode.Default  # 默认刮削待刮削目录
@@ -72,8 +67,6 @@ class _Flags:
     log_txt: Any = None  # 日志文件对象
     scrape_like_text: str = ""
     main_mode_text: str = ""
-
-    single_file_path: Path = field(default_factory=Path)  # 工具-单文件刮削的文件路径
 
     # for missing
     actor_numbers_dic: dict[str, list[str]] = field(default_factory=dict)  # 每个演员所有番号的字典

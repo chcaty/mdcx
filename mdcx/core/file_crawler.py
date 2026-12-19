@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 from ..config.enums import DownloadableFile, Language, Website
 from ..gen.field_enums import CrawlerResultFields
 from ..models.enums import FileMode
-from ..models.flags import Flags
 from ..models.log_buffer import LogBuffer
 from ..models.types import CrawlerInput, CrawlersResult, CrawlTask
 from ..number import is_uncensored, numbers_match
@@ -116,7 +115,7 @@ class FileScraper:
             request = SiteRequests(crawler_provider, concurrency=_MAX_MOVIES_PER_SITE, interval=_SITE_INTERVAL)
         self._request = request
         self._cache = cache if cache is not None else MetadataCache(_CACHE_SIZE)
-        self._single_site = single_site or (lambda: Flags.website_name)
+        self._single_site = single_site or (lambda: None)
 
     def clear_cache(self) -> None:
         self._cache.clear()
@@ -304,7 +303,7 @@ class FileScraper:
         # 获取刮削网站
         website_name = None
         if file_mode == FileMode.Single:  # 刮削单文件（工具页面）
-            website_name = self._single_site()
+            website_name = task_input.website_name or self._single_site()
         elif file_mode == FileMode.Again:  # 重新刮削
             website_temp = task_input.website_name
             if website_temp:

@@ -2,12 +2,11 @@ import os
 
 import aiofiles.os
 
+from ..application import create_service
 from ..base.file import movie_lists
 from ..config.extend import get_movie_path_setting
 from ..config.manager import manager
 from ..core.file import get_file_info_v2
-from ..core.scraper import start_new_scrape
-from ..models.enums import FileMode
 from ..signals import signal
 from ..utils import split_path
 from ..utils.file import copy_file_async, move_file_async
@@ -104,5 +103,5 @@ async def add_sub_for_all_video() -> None:
     list3.sort(key=new_sub_movie_list.index)  # 排序（保持原顺序）
     if list3 and manager.config.subtitle_add_rescrape:
         signal.show_log_text("开始对新添加字幕的视频重新刮削...")
-        start_new_scrape(FileMode.Default, movie_list=list3)
+        create_service().start(list3)
     signal.reset_buttons_status.emit()

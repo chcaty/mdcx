@@ -10,8 +10,6 @@ from ..base.number import remove_escape_string
 from ..config.enums import CDChar
 from ..config.manager import manager
 from ..config.models import Config
-from ..models.enums import FileMode
-from ..models.flags import Flags, _Flags
 from ..models.log_buffer import LogBuffer
 from ..models.types import FileInfo
 from ..number import get_file_number, get_number_letters, is_uncensored
@@ -19,6 +17,7 @@ from ..signals import signal
 from ..utils import split_path
 from ..utils.file import copy_file_async
 from ..utils.path import showFilePath
+from .commands import Override
 
 
 async def get_file_info_v2(
@@ -26,15 +25,15 @@ async def get_file_info_v2(
     copy_sub: bool = True,
     *,
     config: Config | None = None,
-    flags: _Flags | None = None,
+    override: Override | None = None,
     escape_strings: list[str] | None = None,
 ) -> FileInfo:
     if config is None:
         config = manager.config
-    if flags is None:
-        flags = Flags
     if escape_strings is None:
         escape_strings = manager.computed.escape_string_list
+    if override is None:
+        override = Override()
     optional_data = {}
     movie_number = ""
     has_sub = False
@@ -47,16 +46,12 @@ async def get_file_info_v2(
     mosaic = ""
     sub_list = []
     cnword_style = config.cnword_style
-    if flags.file_mode == FileMode.Again and file_path in flags.new_again_dic:
-        temp_number, temp_url, temp_website = flags.new_again_dic[file_path]
-        if temp_number:  # 如果指定了番号，则使用指定番号
-            movie_number = temp_number
-            optional_data["appoint_number"] = temp_number
-        if temp_url:
-            optional_data["appoint_url"] = temp_url
-            optional_data["website_name"] = temp_website
-    elif flags.file_mode == FileMode.Single:  # 刮削单文件（工具页面）
-        optional_data["appoint_url"] = flags.appoint_url
+    if override.number:
+        movie_number = override.number
+        optional_data["appoint_number"] = override.number
+    if override.url:
+        optional_data["appoint_url"] = override.url
+        optional_data["website_name"] = override.website
 
     # 获取显示路径
     file_path_str = str(file_path).replace("\\", "/")

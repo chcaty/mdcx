@@ -398,27 +398,28 @@ async def test_batch_releases_file_lock_after_failed_part_and_retries(monkeypatc
     from mdcx.core import scraper as batch
 
     paths = [tmp_path / f"OAE-320-CD{i}.mp4" for i in (1, 2)]
-    flags = type(batch.Flags)(remain_list=paths.copy())
-    monkeypatch.setattr(batch, "Flags", flags)
-    monkeypatch.setattr(batch, "signal", Mock(stop=False))
-    monkeypatch.setattr(batch.manager, "config", Config(main_mode=1, thread_time=0))
-    monkeypatch.setattr(
-        batch,
-        "get_movie_path_setting",
-        Mock(return_value=Mock(movie_path=tmp_path, success_folder=tmp_path, failed_folder=tmp_path)),
-    )
-    monkeypatch.setattr(batch, "check_file", AsyncMock(return_value=True))
-    monkeypatch.setattr(batch, "move_file_to_failed_folder", AsyncMock(side_effect=lambda folder, path, old: path))
+    from mdcx.application import build_scraper
+    from mdcx.config.manager import manager
+    from mdcx.core.commands import ScrapeRequest
+    from mdcx.models.flags import _Flags
 
-    async def file_info(path):
+    flags = _Flags(remain_list=paths.copy())
+    settings = Mock(config=Config(main_mode=1, thread_time=0), computed=manager.computed, data_folder=tmp_path)
+
+    async def file_info(path, override):
         info = FileInfo.empty()
         info.file_path = path
         info.number = "OAE-320"
         info.file_show_name = path.stem
         return info
 
-    monkeypatch.setattr(batch, "get_file_info_v2", file_info)
-    worker = batch.Scraper(Mock())
+    production = build_scraper(ScrapeRequest(), settings)
+    pipeline = production.pipeline
+    pipeline.check = AsyncMock(return_value=True)
+    files = Mock(identify=file_info, failed=AsyncMock(side_effect=lambda path, old: path))
+    worker = batch.Scraper(
+        ScrapeRequest(), pipeline, settings.config, flags, Mock(stop=False), files, AsyncMock(), Mock(), AsyncMock()
+    )
     calls = []
 
     async def fail(item, mode):
@@ -428,10 +429,11 @@ async def test_batch_releases_file_lock_after_failed_part_and_retries(monkeypatc
         LogBuffer.error().write("missing")
         return None
 
-    monkeypatch.setattr(worker.file_scraper, "run", fail)
+    monkeypatch.setattr(worker.pipeline.metadata.source, "run", fail)
     async with asyncio.timeout(2):
         await asyncio.gather(*(worker.process_one_file((path, i, 2)) for i, path in enumerate(paths, 1)))
     assert calls == ["start", "end", "start", "end"]
     assert flags.failed_list == [(path, "missing") for path in paths]
+    await production.close()
     assert not worker._file_locks
     assert flags.scrape_done == 2 and not flags.remain_list

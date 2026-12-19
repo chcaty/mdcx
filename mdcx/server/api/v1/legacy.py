@@ -4,13 +4,11 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, HttpUrl
 
+from mdcx.application import create_service
 from mdcx.base.file import newtdisk_creat_symlink
-from mdcx.config.extend import deal_url
 from mdcx.config.manager import manager
 from mdcx.config.models import SiteConfig, Website
-from mdcx.core.scraper import start_new_scrape
-from mdcx.models.enums import FileMode
-from mdcx.models.flags import Flags
+from mdcx.core.commands import UnsupportedSite
 from mdcx.server.config import SAFE_DIRS
 from mdcx.tools.emby_actor_image import update_emby_actor_photo
 from mdcx.tools.emby_actor_info import show_emby_actor_list, update_emby_actor_info
@@ -28,7 +26,7 @@ async def start_scrape():
         errors = manager.load()
         if errors:
             raise HTTPException(status_code=500, detail=f"Configuration errors: {', '.join(errors)}")
-        start_new_scrape(FileMode.Default)
+        create_service().start()
         return {"message": "Scraping started."}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -43,15 +41,11 @@ class ScrapeFileBody(BaseModel):
 async def scrape_single(body: ScrapeFileBody):
     p = Path(body.path)
     check_path_access(p, *SAFE_DIRS)
-    Flags.single_file_path = p
-    website, url = deal_url(body.url)
-    if not website:
-        raise HTTPException(status_code=400, detail="Unsupported URL")
-    Flags.appoint_url = body.url
-    Flags.website_name = website
     try:
-        start_new_scrape(FileMode.Single)
+        create_service().single(p, body.url)
         return {"message": "Single file scraping started."}
+    except UnsupportedSite as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

@@ -25,6 +25,7 @@ from PyQt5.QtWidgets import (
     QTreeWidgetItem,
 )
 
+from mdcx.application import create_service
 from mdcx.base.file import (
     check_and_clean_files,
     get_success_list,
@@ -42,8 +43,8 @@ from mdcx.config.extend import deal_url, get_movie_path_setting
 from mdcx.config.manager import manager
 from mdcx.config.resources import resources
 from mdcx.consts import IS_WINDOWS, LOCAL_VERSION
+from mdcx.core.commands import ScrapeService, UnsupportedSite
 from mdcx.core.nfo import write_nfo
-from mdcx.core.scraper import again_search, get_remain_list, start_new_scrape
 from mdcx.image import Preview, read_preview
 from mdcx.models.enums import FileMode
 from mdcx.models.flags import Flags
@@ -63,6 +64,7 @@ from ..cut_window import CutWindow
 from .handlers import show_netstatus
 from .init import Init_QSystemTrayIcon, Init_Singal, Init_Ui, init_QTreeWidget
 from .load_config import load_config
+from .resume import get_remain_list
 from .save_config import save_config
 from .style import set_dark_style, set_style
 
@@ -102,8 +104,9 @@ class MyMAinWindow(QMainWindow):
 
     # endregion
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, scrapes: ScrapeService | None = None):
         super().__init__(parent)
+        self.scrapes = scrapes if scrapes is not None else create_service()
 
         # region 初始化需要的变量
         self.localversion = LOCAL_VERSION  # 当前版本号
@@ -662,8 +665,8 @@ class MyMAinWindow(QMainWindow):
     # 开始刮削按钮
     def pushButton_start_scrape_clicked(self):
         if self.Ui.pushButton_start_cap.text() == "开始":
-            if not get_remain_list():
-                start_new_scrape(FileMode.Default)
+            if not get_remain_list(self.scrapes):
+                self.scrapes.start()
         elif self.Ui.pushButton_start_cap.text() == "■ 停止":
             self.pushButton_stop_scrape_clicked()
 
@@ -1033,7 +1036,7 @@ class MyMAinWindow(QMainWindow):
                 Flags.again_dic[file_path] = (text, "", "")
                 signal_qt.show_scrape_info(f"💡 已添加刮削！{get_current_time()}")
                 if self.Ui.pushButton_start_cap.text() == "开始":
-                    again_search()
+                    self.scrapes.retry()
 
     def search_by_url_clicked(self):
         """
@@ -1056,7 +1059,7 @@ class MyMAinWindow(QMainWindow):
                     Flags.again_dic[file_path] = ("", url, website)
                     signal_qt.show_scrape_info(f"💡 已添加刮削！{get_current_time()}")
                     if self.Ui.pushButton_start_cap.text() == "开始":
-                        again_search()
+                        self.scrapes.retry()
                 else:
                     signal_qt.show_scrape_info(f"💡 不支持的网站！{get_current_time()}")
 
@@ -1299,7 +1302,7 @@ class MyMAinWindow(QMainWindow):
     # 日志页点一键刮削失败列表
     def pushButton_scraper_failed_list_clicked(self):
         if len(Flags.failed_list) and self.Ui.pushButton_start_cap.text() == "开始":
-            start_new_scrape(FileMode.Default, movie_list=[s[0] for s in Flags.failed_list])
+            self.scrapes.start([s[0] for s in Flags.failed_list])
             self.show_hide_failed_list(False)
 
     # 日志页点另存失败列表
@@ -1453,12 +1456,12 @@ class MyMAinWindow(QMainWindow):
             self.Ui.lineEdit_single_file_path.setText(file_path)
 
     def pushButton_start_single_file_clicked(self):  # 点刮削
-        Flags.single_file_path = Path(self.Ui.lineEdit_single_file_path.text().strip())
-        if not Flags.single_file_path:
+        path = self.Ui.lineEdit_single_file_path.text().strip()
+        if not path:
             signal_qt.show_scrape_info("💡 请选择文件！")
             return
 
-        if not os.path.isfile(Flags.single_file_path):
+        if not os.path.isfile(path):
             signal_qt.show_scrape_info("💡 文件不存在！")  # 主界面左下角显示信息
             return
 
@@ -1467,15 +1470,10 @@ class MyMAinWindow(QMainWindow):
             return
 
         self.pushButton_show_log_clicked()  # 点击刮削按钮后跳转到日志页面
-        Flags.appoint_url = self.Ui.lineEdit_appoint_url.text().strip()
-        # 单文件刮削从用户输入的网址中识别网址名，复用现成的逻辑=>主页面输入网址刮削
-        website, url = deal_url(Flags.appoint_url)
-        if website:
-            Flags.website_name = website
-        else:
+        try:
+            self.scrapes.single(Path(path), self.Ui.lineEdit_appoint_url.text())
+        except UnsupportedSite:
             signal_qt.show_scrape_info(f"💡 不支持的网站！{get_current_time()}")
-            return
-        start_new_scrape(FileMode.Single)
 
     def pushButton_select_file_clear_info_clicked(self):  # 点清空信息
         self.Ui.lineEdit_single_file_path.setText("")
@@ -2413,7 +2411,7 @@ class MyMAinWindow(QMainWindow):
                 signal_qt.show_log_text(
                     " ⏰ 上次刮削时间: " + time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(Flags.scrape_start_time))
                 )
-            start_new_scrape(FileMode.Default)
+            self.scrapes.start()
 
     def auto_start(self):
         if Switch.AUTO_START in manager.config.switch_on:
