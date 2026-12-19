@@ -173,7 +173,18 @@ class FileScraper:
             crawler = await self.crawler_provider.get(website)
             if os.getenv("DEBUG"):
                 timeout = None
-            return await asyncio.wait_for(crawler.run(task_input.for_site(website)), timeout=timeout)
+            request = task_input.for_site(website)
+            expected = request.number
+            response = await asyncio.wait_for(crawler.run(request), timeout=timeout)
+            # 进入字段合并或缓存前拦截整条冲突数据，避免演员、简介和备用图片串片。
+            # 手工指定详情网址时允许纠正原文件名。特殊格式由对应站点核对。
+            if response.data is not None and expected and not task_input.appoint_url:
+                actual = response.data.number
+                base = re.sub(r"(?<=\d)[A-Za-z]$", "", expected)
+                if actual and split_number(base) and not numbers_match(expected, actual):
+                    error = ValueError(f"{website} 返回番号不符，预期 {expected}，实际 {actual}")
+                    return CrawlerResponse(debug_info=replace(response.debug_info, error=error))
+            return response
 
     async def _fetch_fields(
         self, task_input: CrawlerInput, plan: dict[CrawlerResultFields, tuple[list[Website], Language]]
@@ -366,9 +377,6 @@ class FileScraper:
                 response = await self._call_crawler(replace(request, language=lang, org_language=lang), site)
                 data = response.data
                 if not data or not data.thumb:
-                    continue
-                number = request.for_site(site).number
-                if split_number(number) and data.number and not numbers_match(number, data.number):
                     continue
                 yield site.value, data.thumb
             except Exception as exc:

@@ -37,6 +37,59 @@ def make_scraper(run, **orders):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["info", "speed"])
+@pytest.mark.parametrize(
+    ("number", "bad", "valid"),
+    [
+        ("OAE-320", "OAE-3200", "OAE-00320"),
+        ("T38-069", "T38-069A", "T38-00069"),
+        ("T38-069B", "T38-069A", "T38-00069B"),
+    ],
+)
+async def test_conflicting_result_excluded_before_merge_and_cache(mode, number, bad, valid):
+    calls = []
+
+    async def run(site, request):
+        calls.append(site)
+        label = "wrong" if site == Website.JAVBUS else "ok"
+        return response(
+            number=bad if label == "wrong" else valid,
+            title=label,
+            outline=label,
+            thumb=label,
+            actors=[label],
+            actor_thumbs={label: label},
+        )
+
+    order = [Website.JAVBUS, Website.AVWHO]
+    scraper = make_scraper(run, title=order, outline=order, thumb=order, actors=order)
+    scraper.config.website_youma = set(order)
+    scraper.config.scrape_like = mode
+    for _ in range(2):
+        result = await scraper.run(task(number), FileMode.Default)
+        assert result and result.number == number
+        assert result.title == result.outline == result.thumb == "ok"
+        assert result.actors == ["ok"] and result.actor_thumbs == {"ok": "ok"}
+        assert [url for _, url in result.thumb_list] == ["ok"]
+    assert calls == order
+
+
+@pytest.mark.asyncio
+async def test_single_rejects_wrong_number_except_explicit_detail_url():
+    async def run(site, request):
+        return response(number="T38-069", title="manual")
+
+    scraper = make_scraper(run, title=[Website.JAVBUS])
+    scraper.config.scrape_like = "single"
+    scraper.config.website_single = Website.JAVBUS
+    item = task()
+    assert await scraper.run(item, FileMode.Default) is None
+    item.appoint_url = "https://example.org/explicit"
+    result = await scraper.run(item, FileMode.Default)
+    assert result and result.title == "manual"
+
+
+@pytest.mark.asyncio
 async def test_fields_overlap_without_racing_priority_or_starting_unused_fallbacks():
     slow = asyncio.Event()
     fast = asyncio.Event()
