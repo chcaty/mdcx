@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Protocol
 from . import signals
 from .base.history import ScrapeHistory
 from .base.media_scan import MediaScanner
+from .base.path_claims import PathClaims
 from .config.computed import Computed
 from .config.enums import EmbyAction
 from .config.extend import deal_url, resolve_movie_paths, should_clean
@@ -77,11 +78,12 @@ def build_scraper(
     provider = CrawlerProvider(config, computed.async_client)
     source = FileScraper(config, provider)
     actors = ActorThumbs(source.cast_photos, sources=PortraitSources(config, resources, computed.async_client))
+    claims = PathClaims()
     pipeline = FilePipeline(
         policy=FilePolicy.from_config(config),
         check=scanner.check,
         metadata=MovieMetadata(source, config),
-        storage=MovieStorage(config, flags, paths_for, history),
+        storage=MovieStorage(config, flags, paths_for, history, claims),
         nfo=MovieSidecars(actors, config),
         artwork=partial(download_artwork, context=ArtworkContext(config, computed, flags)),
     )
@@ -107,6 +109,7 @@ def build_scraper(
         config=config,
         flags=flags,
         runtime=runtime,
+        protect=claims.hold,
         control=control,
         events=events,
         files=BatchFiles(config, paths_for, computed.escape_string_list, events.show_log_text, scanner, history),

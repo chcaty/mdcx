@@ -4,7 +4,6 @@ import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from threading import Lock
 from typing import TYPE_CHECKING
 
 import aiofiles
@@ -15,14 +14,11 @@ from ..config.models import Config
 from ..models.flags import _Flags
 from ..runtime import current_runtime
 from ..utils import get_used_time
+from .path_claims import path_lock
 
 if TYPE_CHECKING:
     from ..server.signals import ServerSignals
     from ..signals import Signals
-
-
-# 只保护同一进程内 history 文件的读改写，锁内不访问任务状态。
-_history_io = Lock()
 
 
 def _read_paths(path: Path) -> set[Path]:
@@ -34,7 +30,7 @@ def _read_paths(path: Path) -> set[Path]:
 
 
 def _write_paths(path: Path, paths: set[Path], *, merge: bool = False) -> None:
-    with _history_io:
+    with path_lock(path):
         if merge:
             paths = _read_paths(path) | paths
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -63,7 +59,8 @@ class ScrapeHistory:
 
     def load(self) -> None:
         """扫描前读取一次。其它批次的新记录不改变本批的跳过规则。"""
-        self.flags.success_list = _read_paths(self.success_path)
+        with path_lock(self.success_path):
+            self.flags.success_list = _read_paths(self.success_path)
         self.flags.success_save_time = time.time()
         self.events.view_success_file_settext.emit(f"查看 ({len(self.flags.success_list)})")
 

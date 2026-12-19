@@ -3,6 +3,7 @@
 import asyncio
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, Protocol
@@ -97,7 +98,7 @@ class Sidecars(Protocol):
 
 
 class Storage(Protocol):
-    async def prepare(self, movie: Movie) -> Output | None: ...
+    async def prepare(self, movie: Movie, lifetime: ExitStack) -> Output | None: ...
     async def reconcile(self, movie: Movie, out: Output) -> tuple[bool, bool]: ...
     async def move(self, movie: Movie, out: Output, *, sort_only: bool) -> bool: ...
     async def record(self, source: Path, target: Path) -> None: ...
@@ -134,19 +135,20 @@ class FilePipeline:
             return None, None
 
         await self.metadata.prepare(movie, started)
-        out = await self.storage.prepare(movie)
-        if out is None:
-            return None, None
-        if not policy.sort_only and not await self._assets_and_nfo(movie, out):
-            return None, None
-        if not await self.storage.move(movie, out, sort_only=policy.sort_only):
-            return None, None
-        if policy.clean_after_sort:
-            await self.storage.reconcile(movie, out)
-        await self.storage.record(out.source_path, out.paths.video)
-        if not policy.sort_only:
-            await self.storage.finish(movie, out)
-        return movie.data, out.other
+        with ExitStack() as lifetime:
+            out = await self.storage.prepare(movie, lifetime)
+            if out is None:
+                return None, None
+            if not policy.sort_only and not await self._assets_and_nfo(movie, out):
+                return None, None
+            if not await self.storage.move(movie, out, sort_only=policy.sort_only):
+                return None, None
+            if policy.clean_after_sort:
+                await self.storage.reconcile(movie, out)
+            await self.storage.record(out.source_path, out.paths.video)
+            if not policy.sort_only:
+                await self.storage.finish(movie, out)
+            return movie.data, out.other
 
     async def _assets_and_nfo(self, movie: Movie, out: Output) -> bool:
         images, shared_folder = await self.storage.reconcile(movie, out)

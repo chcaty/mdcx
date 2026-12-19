@@ -2,12 +2,13 @@ import asyncio
 import time
 import traceback
 from collections.abc import Awaitable, Callable
-from contextlib import AsyncExitStack, nullcontext
+from contextlib import AbstractContextManager, AsyncExitStack, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
 
+from ..base.path_claims import PathBusy
 from ..config.enums import Switch
 from ..config.models import Config
 from ..models.enums import FileMode
@@ -40,6 +41,7 @@ class Scraper:
     close: Callable[[], Awaitable[None]]
     control: BatchControl = field(default_factory=BatchControl)
     runtime: BatchRuntime | None = None
+    protect: Callable[[Path], AbstractContextManager] = nullcontext
     report: BatchReport = field(init=False)
     _file_locks: WeakValueDictionary[str, asyncio.Lock] = field(default_factory=WeakValueDictionary, init=False)
 
@@ -197,6 +199,30 @@ class Scraper:
         )
 
         start_time = time.time()
+        try:
+            with self.protect(file_path):
+                await self._scrape_file(file_path, count_all)
+        except PathBusy as exc:
+            LogBuffer.error().write(str(exc))
+            info = FileInfo.empty()
+            info.file_path = file_path
+            info.folder_path = file_path.parent
+            info.file_show_name = info.number = file_path.stem
+            await self.report.record(info, file_path, info.number, (None, None), move_failed=False)
+
+        # 显示刮削结果
+        try:
+            self.report.progress(file_path, start_time, count_all)
+        except Exception as e:
+            self.events.show_traceback_log(traceback.format_exc())
+            self.events.show_log_text(traceback.format_exc())
+            self.events.show_log_text(str(e))
+
+        if file_path in self.flags.remain_list:
+            self.flags.remain_list.remove(file_path)
+            self.flags.can_save_remain = True
+
+    async def _scrape_file(self, file_path: Path, count_all: int) -> None:
         file_mode = self.request.mode
 
         # 获取文件基础信息
@@ -235,6 +261,8 @@ class Scraper:
                 json_data, other = await self._process_one_file(file_info, file_mode)
             if json_data and other and self.config.main_mode == 4:
                 number = json_data.number
+        except PathBusy:
+            raise
         except Exception as e:
             self.events.show_traceback_log(traceback.format_exc())
             self.events.show_log_text(traceback.format_exc())
@@ -248,18 +276,6 @@ class Scraper:
             self.events.show_traceback_log(traceback.format_exc())
             self.events.show_log_text(traceback.format_exc())
             self.events.show_log_text(str(e))
-
-        # 显示刮削结果
-        try:
-            self.report.progress(file_path, start_time, count_all)
-        except Exception as e:
-            self.events.show_traceback_log(traceback.format_exc())
-            self.events.show_log_text(traceback.format_exc())
-            self.events.show_log_text(str(e))
-
-        if file_path in self.flags.remain_list:
-            self.flags.remain_list.remove(file_path)
-            self.flags.can_save_remain = True
 
     async def _process_one_file(self, file_info: FileInfo, file_mode: FileMode) -> Result:
         return await self.pipeline.run(file_info, file_mode)

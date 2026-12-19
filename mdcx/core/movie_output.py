@@ -1,6 +1,7 @@
 """输出目录占用检查、附属文件整理、视频移动和链接。"""
 
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from ..base.file import (
     newtdisk_creat_symlink,
 )
 from ..base.history import ScrapeHistory
+from ..base.path_claims import PathClaims
 from ..config.enums import Switch
 from ..config.extend import MoviePathSetting
 from ..config.models import Config
@@ -32,6 +34,7 @@ class MovieStorage:
     flags: _Flags
     paths_for: Callable[[Path], MoviePathSetting]
     history: ScrapeHistory
+    claims: PathClaims
 
     def _reserve(self, path: Path, source: Path) -> bool:
         if self.config.soft_link != 0:
@@ -46,10 +49,12 @@ class MovieStorage:
         )
         return False
 
-    async def prepare(self, movie: Movie) -> Output | None:
+    async def prepare(self, movie: Movie, lifetime: ExitStack) -> Output | None:
         file, data = movie.file, movie.data
         folders = self.paths_for(file.file_path)
         paths = get_output_name(file, data, folders.success_folder, file.file_ex, config=self.config)
+        for target in (paths.video, paths.nfo, paths.poster, paths.thumb, paths.fanart):
+            lifetime.enter_context(self.claims.hold(target))
         if not self._reserve(paths.video, file.file_path):
             return None
         other = OtherInfo.empty()

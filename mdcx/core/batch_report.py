@@ -58,7 +58,9 @@ class BatchReport:
         self.events.show_log_text("================================================================================")
         self.events.show_scrape_info(f"🎉 刮削完成 {task_count}/{task_count}")
 
-    async def record(self, file_info: FileInfo, file_path: Path, number: str, result: Result) -> None:
+    async def record(
+        self, file_info: FileInfo, file_path: Path, number: str, result: Result, *, move_failed: bool = True
+    ) -> None:
         json_data, other = result
         file_show_name = file_info.file_show_name
         folder_old_path = file_info.folder_path
@@ -102,7 +104,7 @@ class BatchReport:
                         "\n 🔴 该问题为权限问题：请尝试以管理员身份运行，同时关闭其他正在运行的Python脚本！"
                     )
             try:
-                fail_file_path = await self.files.failed(file_path, folder_old_path)
+                fail_file_path = await self.files.failed(file_path, folder_old_path) if move_failed else file_path
                 show_data.file_info.file_path = fail_file_path
             finally:
                 self.events.show_list_name("fail", show_data, number)
