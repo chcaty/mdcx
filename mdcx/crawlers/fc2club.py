@@ -3,7 +3,6 @@ import re
 from lxml import etree
 
 from ..config.enums import Website
-from ..config.manager import manager
 from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
 
 
@@ -46,12 +45,12 @@ def getScore(html):  # 获取评分
     return result
 
 
-def getActor(html, studio):  # 获取演员
+def getActor(html, studio, seller_as_actor: bool):  # 获取演员
     result = html.xpath('//strong[contains(text(), "女优名字")]/../a/text()')
     if result:
         result = str(result).strip(" []").replace('"', "").replace("'", "").replace(", ", ",")
     else:
-        result = studio if "fc2_seller" in manager.config.fields_rule else ""
+        result = studio if seller_as_actor else ""
     return result
 
 
@@ -112,7 +111,7 @@ class Fc2clubCrawler(BaseCrawler):
         tag = getTag(html_info)
         studio = getStudio(html_info)  # 获取厂商
         score = getScore(html_info)  # 获取厂商
-        actor = getActor(html_info, studio)  # 获取演员
+        actor = getActor(html_info, studio, self.options.seller_as_actor)  # 获取演员
         mosaic = getMosaic(html_info)
         return CrawlerData(
             number="FC2-" + str(number),

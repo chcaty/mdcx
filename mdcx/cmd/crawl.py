@@ -9,11 +9,9 @@ from rich import print, print_json
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
-from ..browser import BrowserProvider
 from ..config.manager import manager
 from ..config.models import Language, Website
 from ..crawler import CrawlerProvider
-from ..crawlers import get_crawler
 from ..manual import ManualConfig
 from ..models.types import CrawlerInput
 from ..utils import executor
@@ -223,7 +221,7 @@ async def _fetch_async(
         log_fn=lambda msg: console.print(f"[dim][AsyncWebClient] {msg}[/dim]"),
     )
 
-    browser_provider = BrowserProvider(manager.config)
+    provider = CrawlerProvider(manager.config, async_client, browser_override=use_browser)
 
     try:
         with Progress(
@@ -233,21 +231,12 @@ async def _fetch_async(
         ) as progress:
             task = progress.add_task("正在获取详情页...", total=None)
             if website:
-                crawler_class = get_crawler(website)
-
-                crawler = crawler_class(
-                    client=async_client,
-                    base_url=manager.config.get_site_url(website),
-                    browser=await browser_provider.get_browser() if use_browser else None,
-                )
-                crawler_input = CrawlerInput.empty()
-                crawler_input.appoint_url = url
+                crawler = await provider.get(website)
                 progress.update(task, description="正在请求详情页...")
-                # 设为 None 以根据是否传入 browser 参数决定是否使用浏览器
-                html, error = await crawler._fetch_detail(crawler.new_context(crawler_input), url, None)
+                html, error = await crawler.fetch_detail(url)
             elif use_browser:
                 progress.update(task, description="正在通过浏览器请求详情页...")
-                browser = await browser_provider.get_browser()
+                browser = await provider.browser_provider.get_browser()
                 try:
                     async with await browser.new_page() as page:
                         await page.goto(url, wait_until="load")
@@ -284,7 +273,10 @@ async def _fetch_async(
         console.print(f"[red]错误: {str(e)}[/red]")
         raise typer.Exit(1)
     finally:
-        await browser_provider.close()
+        try:
+            await provider.close()
+        finally:
+            await async_client.curl_session.close()
 
 
 def _determine_output_path(

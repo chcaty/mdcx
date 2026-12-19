@@ -3,8 +3,8 @@ from urllib.parse import urljoin, urlsplit
 
 from lxml import etree
 
+from ..config.crawler_options import OFFICIAL_SITES
 from ..config.enums import Website
-from ..config.manager import manager
 from ..crawlers import prestige
 from ..number import get_number_letters, numbers_match
 from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
@@ -109,9 +109,9 @@ class OfficialCrawler(BaseCrawler):
         number = ctx.input.number
         appoint_url = ctx.input.appoint_url
 
-        official_url = self.base_url or manager.computed.official_websites.get(get_number_letters(number))
+        official_url = self.base_url or OFFICIAL_SITES.get(get_number_letters(number))
         if official_url == "https://www.prestige-av.com":
-            return await prestige.PrestigeCrawler(self.async_client)._scrape(ctx)
+            return await prestige.PrestigeCrawler(self.async_client, options=self.options)._scrape(ctx)
         real_url = appoint_url
         poster = ""
         if not real_url:

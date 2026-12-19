@@ -2,8 +2,7 @@ import re
 
 from lxml import etree
 
-from ..config.enums import FieldRule, Website
-from ..config.manager import manager
+from ..config.enums import Website
 from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
 
 
@@ -99,7 +98,7 @@ class Fc2Crawler(BaseCrawler):
         studio = getStudio(html_info)  # 使用卖家作为厂商
         mosaic = getMosaic(tag, title)
         tag = tag.replace("無修正,", "").replace("無修正", "").strip(",")
-        actor = studio if FieldRule.FC2_SELLER in manager.config.fields_rule else ""
+        actor = studio if self.options.seller_as_actor else ""
         return CrawlerData(
             number="FC2-" + str(number),
             title=title,

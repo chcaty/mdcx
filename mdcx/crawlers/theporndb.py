@@ -6,8 +6,7 @@ from urllib.parse import urlencode, urlsplit
 import oshash
 
 from ..base.number import remove_escape_string
-from ..config.enums import Switch, Website
-from ..config.manager import manager
+from ..config.enums import Website
 from ..number import long_name
 from .base import BaseCrawler, Context, CralwerException, CrawlerData
 
@@ -186,7 +185,7 @@ class ThePornDBCrawler(BaseCrawler):
             ctx.debug_info.search_urls = [*(ctx.debug_info.search_urls or []), url]
         else:
             ctx.debug_info.detail_urls = [url]
-        headers = {"Authorization": f"Bearer {manager.config.theporndb_api_token}", "Accept": "application/json"}
+        headers = {"Authorization": f"Bearer {self.options.api_token}", "Accept": "application/json"}
         result, error = await self.async_client.get_json(url, headers=headers)
         if result is None:
             if "HTTP 401" in str(error):
@@ -197,7 +196,7 @@ class ThePornDBCrawler(BaseCrawler):
         return result
 
     async def _scrape(self, ctx: Context) -> CrawlerData:
-        if not manager.config.theporndb_api_token:
+        if not self.options.api_token:
             raise CralwerException("请添加 ThePornDB API Token 后刮削")
         if ctx.input.appoint_url:
             # 只取指定链接的资源路径，授权头仅发送给配置的 API。
@@ -210,7 +209,7 @@ class ThePornDBCrawler(BaseCrawler):
 
         file_path = str(ctx.input.file_path or f"{ctx.input.number}.mp4")
         file_hash = None
-        if ctx.input.file_path and Switch.THEPORNDB_NO_HASH not in manager.config.switch_on:
+        if ctx.input.file_path and self.options.use_file_hash:
             try:
                 file_hash = oshash.oshash(file_path)
             except (OSError, ValueError) as exc:

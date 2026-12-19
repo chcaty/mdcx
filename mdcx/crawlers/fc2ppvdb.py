@@ -1,7 +1,6 @@
 from lxml import etree
 
 from ..config.enums import Website
-from ..config.manager import manager
 from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
 
 
@@ -85,7 +84,7 @@ class Fc2ppvdbCrawler(BaseCrawler):
         video_url = get_video_url(html_info)
         video_time = get_video_time(html_info)
         tag = tag.replace("無修正,", "").replace("無修正", "").strip(",")
-        if "fc2_seller" in manager.config.fields_rule:
+        if self.options.seller_as_actor:
             actor = studio
         return CrawlerData(
             number="FC2-" + str(number),

@@ -2,8 +2,7 @@ from urllib.parse import urljoin
 
 from lxml import etree
 
-from ..config.enums import FieldRule, Website
-from ..config.manager import manager
+from ..config.enums import Website
 from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
 
 
@@ -107,7 +106,7 @@ class Fc2hubCrawler(BaseCrawler):
             studio = getStudio(html_info)  # 获取厂商
             extrafanart = getExtraFanart(html_info)
             mosaic = getMosaic(tag, title)
-            actor = studio if FieldRule.FC2_SELLER in manager.config.fields_rule else ""
+            actor = studio if self.options.seller_as_actor else ""
             return CrawlerData(
                 number="FC2-" + str(number),
                 title=title,

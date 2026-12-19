@@ -5,7 +5,6 @@ from urllib.parse import unquote, urljoin, urlsplit
 from lxml import etree
 
 from ..config.enums import Website
-from ..config.manager import manager
 from ..number import numbers_match, split_number
 from .base import BaseCrawler, Context, CralwerException, CrawlerData, split_values
 
@@ -249,7 +248,7 @@ class JavBusCrawler(BaseCrawler):
         mosaic = ctx.input.mosaic
         real_url = appoint_url
         javbus_url = self.base_url
-        configured_cookie = manager.config.javbus.strip("; ")
+        configured_cookie = self.options.cookie.strip("; ")
         cookie = "; ".join(part for part in ("age=verified", "existmag=mag", configured_cookie) if part)
         headers = {
             "User-Agent": (

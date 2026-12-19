@@ -10,7 +10,8 @@ from parsel import Selector
 from patchright._impl._api_structures import SetCookieParam
 from patchright.async_api import Browser, BrowserContext
 
-from mdcx.config.models import Website
+from mdcx.config.crawler_options import CrawlerOptions
+from mdcx.config.enums import Website
 from mdcx.models.types import CrawlerInput, CrawlerResponse, CrawlerResult
 from mdcx.web_async import AsyncWebClient, forbidden_reason, is_verification_page
 
@@ -29,7 +30,14 @@ class GenericBaseCrawler[T: Context = Context](ABC):
     由于爬取逻辑因网站而异, 可以重写 `_scrape` 处理多语言、POST 或 API 等自定义流程.
     """
 
-    def __init__(self, client: "AsyncWebClient", base_url: str = "", browser: Browser | None = None):
+    def __init__(
+        self,
+        client: "AsyncWebClient",
+        base_url: str = "",
+        browser: Browser | None = None,
+        *,
+        options: CrawlerOptions | None = None,
+    ):
         """
         初始化爬虫实例.
 
@@ -39,6 +47,7 @@ class GenericBaseCrawler[T: Context = Context](ABC):
             browser (_type_, optional): 浏览器实例, 如果提供则某些请求可以改用浏览器进行处理.
         """
         self.async_client = client
+        self.options = options if options is not None else CrawlerOptions.standalone(self.site())
         self.base_url: str = base_url.rstrip("/") or self.base_url_()
         self.lock = Lock()
         self.browser = browser
@@ -218,6 +227,12 @@ class GenericBaseCrawler[T: Context = Context](ABC):
             res (CrawlerResult): 爬取结果对象.
         """
         return res
+
+    async def fetch_detail(self, url: str) -> tuple[str | None, str]:
+        """使用站点的请求策略获取详情页，供调试工具保存原始页面。"""
+        request = CrawlerInput.empty()
+        request.appoint_url = url
+        return await self._fetch_detail(self.new_context(request), url, None)
 
     async def _fetch_search(self, ctx: T, url: str, use_browser: bool | None = None) -> tuple[str | None, str]:
         """

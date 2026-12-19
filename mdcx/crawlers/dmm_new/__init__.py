@@ -54,9 +54,6 @@ class DmmCrawler(GenericBaseCrawler[DMMContext]):
     digital = DigitalParser()
     rental = RentalParser()
 
-    def __init__(self, client: AsyncWebClient, base_url: str = "", browser: Browser | None = None):
-        super().__init__(client, base_url, browser)
-
     @classmethod
     @override
     def site(cls) -> Website:

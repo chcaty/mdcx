@@ -6,7 +6,6 @@ from urllib.parse import urljoin
 from parsel import Selector
 from patchright._impl._api_structures import SetCookieParam
 
-from ..config.manager import manager
 from ..config.models import Website
 from ..models.types import CrawlerResult
 from ..number import numbers_match, split_number
@@ -138,16 +137,16 @@ class JavdbCrawler(BaseCrawler):
 
     @override
     def _get_headers(self, ctx) -> dict[str, str] | None:
-        if manager.config.javdb:
-            return {"cookie": manager.config.javdb}
+        if self.options.cookie:
+            return {"cookie": self.options.cookie}
 
     @override
     def _get_cookies_browser(self, ctx) -> list[SetCookieParam] | None:
-        if not manager.config.javdb:
+        if not self.options.cookie:
             return None
         cookies = SimpleCookie()
         try:
-            cookies.load(manager.config.javdb)
+            cookies.load(self.options.cookie)
         except CookieError:
             ctx.debug("JavDB 的 Cookie 格式无效")
             return None

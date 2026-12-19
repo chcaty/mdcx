@@ -7,6 +7,7 @@ from ..manual import ManualConfig
 from ..signals import signal
 from ..utils import executor, get_random_headers
 from ..web_async import AsyncWebClient
+from .crawler_options import OFFICIAL_SITES
 from .enums import CleanAction
 from .models import Config
 
@@ -34,12 +35,7 @@ class Computed:
             log_fn=signal.add_log,
         )
 
-        official_websites_dic = {}
-        for key, value in ManualConfig.OFFICIAL.items():
-            temp_list = value.upper().split("|")
-            for each in temp_list:
-                official_websites_dic[each] = key
-        self.official_websites = official_websites_dic
+        self.official_websites = OFFICIAL_SITES
 
         self.escape_string_list = list(dict.fromkeys(k for k in config.string + ManualConfig.REPL_LIST if k.strip()))
 
