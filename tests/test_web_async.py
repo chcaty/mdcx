@@ -47,6 +47,7 @@ async def test_retry_transient_read_errors(monkeypatch, method, first_response, 
         (403, {"server": "CloudFront"}, "Request blocked. secret", "CloudFront"),
         (403, {"server": "CloudFront"}, "Sorry! This sites not available in your region. secret", "地区不可用"),
         (403, {}, "secret", "站点拒绝访问"),
+        (200, {}, '<title>One moment, please...</title><div class="throbber spinner">secret</div>', "等待页"),
         (200, {}, "<title>Just a moment...</title><script>window._cf_chl_opt = {secret:1}</script>", "安全验证"),
     ],
 )

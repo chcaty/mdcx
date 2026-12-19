@@ -28,6 +28,15 @@ _TRANSIENT_ERRORS = {
 }
 
 
+def is_wait_page(html: str) -> bool:
+    """部分站点以 HTTP 200 返回等待页，不能把它当作空的搜索结果。"""
+    return (
+        "throbber" in html
+        and "spinner" in html
+        and bool(re.search(r"<title[^>]*>\s*One moment,\s*please(?:\.{3}|…)?\s*</title>", html, re.I))
+    )
+
+
 def is_verification_page(html: str) -> bool:
     """只识别整页验证，普通作品页也可能加载 Cloudflare 脚本。"""
     return "window._cf_chl_opt" in html or (
@@ -219,6 +228,8 @@ class AsyncWebClient:
         try:
             resp.encoding = encoding
             text = resp.text
+            if is_wait_page(text):
+                return None, f"GET {url} 失败: 站点返回等待页，未取得正文"
             if is_verification_page(text):
                 return None, f"GET {url} 失败: Cloudflare 安全验证未完成"
             return text, error

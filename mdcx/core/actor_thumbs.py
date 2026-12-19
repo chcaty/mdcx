@@ -130,9 +130,11 @@ async def _load_index(source: str) -> dict[str, str]:
             index = await _gfriends()
         else:
             async with asyncio.timeout(12):
-                html, _ = await manager.computed.async_client.get_text(source)
+                html, error = await manager.computed.async_client.get_text(source)
             if html:
                 index = _directory(source, html)
+            elif error and "等待页" in error:
+                LogBuffer.log().write(f"\n 头像来源 {source} 返回等待页")
     except Exception as exc:
         LogBuffer.log().write(f"\n 头像来源 {source} 读取失败 ({type(exc).__name__})")
     if not index:
@@ -251,13 +253,29 @@ class ActorThumbs:
                         return image
         return None
 
-    async def local(self, names: list[str], supplied: dict[str, str], output_dir: Path) -> dict[str, str]:
+    async def local(
+        self, names: list[str], supplied: dict[str, str], output_dir: Path, *, source_dir: Path | None = None
+    ) -> dict[str, str]:
         config = manager.config
         folder = output_dir / ".actors"
 
         async def prepare(name: str) -> str | None:
             try:
                 path = await self._local_file(folder, name, supplied.get(name, ""))
+                if (
+                    not path
+                    and source_dir
+                    and source_dir != output_dir
+                    and config.main_mode != 4
+                    and (EmbyAction.ACTOR_PHOTO_NET in config.emby_on or EmbyAction.ACTOR_PHOTO_LOCAL in config.emby_on)
+                ):
+                    # 整理到另一目录时，按演员名补用源目录已校验头像，绝不跟随 NFO 中的任意路径。
+                    old = await asyncio.to_thread(existing_portrait, source_dir / ".actors", name)
+                    if old:
+                        path = await asyncio.to_thread(
+                            save_portrait, folder, name, await asyncio.to_thread(old.read_bytes)
+                        )
+                        LogBuffer.log().write(f"\n 已从源目录恢复演员头像 {name}")
                 if path:
                     return jellyfin_path(path, config.nfo_actor_local_root, config.nfo_actor_jellyfin_root)
                 elif (

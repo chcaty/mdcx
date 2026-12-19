@@ -33,12 +33,48 @@ from .actor_thumbs import ActorThumbs
 from .utils import render_name_template
 
 
+async def restore_missing_outline(data: CrawlersResult, video: Path) -> None:
+    """仅从同名且明确标注相同番号的 NFO 恢复简介，不采用其它外部字段。"""
+    if data.outline or not data.number or not manager.config.get_field_config(CrawlerResultFields.OUTLINE).site_prority:
+        return
+    if data.originalplot:
+        data.outline = data.originalplot
+        data.outline_from = data.field_sources.get(CrawlerResultFields.ORIGINALPLOT, "")
+        return
+    path = video.with_suffix(".nfo")
+    try:
+        if await aiofiles.os.path.islink(path) or not await aiofiles.os.path.isfile(path):
+            return
+        async with aiofiles.open(path, "rb") as stream:
+            content = await stream.read(2 * 1024 * 1024 + 1)
+        if len(content) > 2 * 1024 * 1024:
+            return
+        root = etree.fromstring(content, etree.XMLParser(resolve_entities=False, no_network=True))
+        if root.tag != "movie" or root.getroottree().docinfo.doctype or len(root.findall("num")) != 1:
+            return
+        if root.findtext("num", "").strip().casefold() != data.number.strip().casefold():
+            return
+        original = root.findtext("originalplot", "").strip()
+        plot = original or root.findtext("plot", "").strip() or root.findtext("outline", "").strip()
+        if plot:
+            data.outline = plot
+            data.outline_from = "local"
+            if original:
+                data.originalplot = original
+                data.field_sources[CrawlerResultFields.ORIGINALPLOT] = "local"
+            LogBuffer.log().write("\n 联网未取得简介，已从同番号 NFO 恢复")
+    except (OSError, etree.XMLSyntaxError):
+        LogBuffer.log().write("\n 本地 NFO 无法读取，跳过简介恢复")
+
+
 def _nfo_actors(data: CrawlersResult) -> list[str]:
     actors = data.all_actors if NfoInclude.ACTOR_ALL in manager.config.nfo_include_new else data.actors
     return actors or [manager.config.actor_no_name]
 
 
-async def prepare_actor_thumbs(data: CrawlersResult, output_dir: Path, portraits: ActorThumbs | None) -> dict[str, str]:
+async def prepare_actor_thumbs(
+    data: CrawlersResult, output_dir: Path, portraits: ActorThumbs | None, source_dir: Path | None = None
+) -> dict[str, str]:
     config = manager.config
     if NfoInclude.ACTOR not in config.nfo_include_new:
         return {}
@@ -47,7 +83,7 @@ async def prepare_actor_thumbs(data: CrawlersResult, output_dir: Path, portraits
     thumbs = data.actor_thumbs.copy() if online or config.main_mode == 4 else {}
     try:
         if config.nfo_actor_local:
-            return await (portraits or ActorThumbs()).local(actors, thumbs, output_dir)
+            return await (portraits or ActorThumbs()).local(actors, thumbs, output_dir, source_dir=source_dir)
         if online and config.main_mode != 4:
             missing = [name for name in actors if name not in thumbs]
             if missing:

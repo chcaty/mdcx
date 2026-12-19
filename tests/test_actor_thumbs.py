@@ -14,7 +14,7 @@ from mdcx.config.models import Config
 from mdcx.config.resources import resources
 from mdcx.core.actor_thumbs import KRONE, LIGHT, ActorThumbs
 from mdcx.core.local_portraits import jellyfin_path
-from mdcx.core.nfo import get_nfo_data, write_nfo
+from mdcx.core.nfo import get_nfo_data, prepare_actor_thumbs, restore_missing_outline, write_nfo
 from mdcx.models.log_buffer import LogBuffer
 from mdcx.models.types import CrawlersResult, FileInfo
 
@@ -154,6 +154,42 @@ async def test_parallel_portraits_and_agencies(client, tmp_path):
     assert client.get_json.await_count == 1
     assert LogBuffer.log().get().count("portrait downloaded") == 3
     assert all(id(task) not in LogBuffer.all_buffers for task in children)
+
+
+@pytest.mark.asyncio
+async def test_preserve_matching_nfo_only(client, tmp_path):
+    data = CrawlersResult.empty()
+    data.number = "OAE-320"
+    video = tmp_path / "OAE-320.mp4"
+    nfo = video.with_suffix(".nfo")
+    await restore_missing_outline(data, video)
+    assert not data.outline
+    for num in ("", "T38-069", "OAE-320A", "OAE-320</num><num>T38-069"):
+        nfo.write_text(f"<movie><num>{num}</num><plot>wrong</plot></movie>")
+        await restore_missing_outline(data, video)
+        assert not data.outline
+    nfo.write_text("<movie><num>OAE-320</num><plot>old</plot><originalplot>jp</originalplot></movie>")
+    await restore_missing_outline(data, video)
+    assert data.outline == data.originalplot == "jp"
+    assert data.outline_from == "local"
+    data.outline = "new"
+    await restore_missing_outline(data, video)
+    assert data.outline == "new"
+
+
+@pytest.mark.asyncio
+async def test_restore_missing_actor_from_input_folder(client, tmp_path):
+    data = CrawlersResult.empty()
+    data.actors = data.all_actors = ["A", "B"]
+    source = tmp_path / ".actors"
+    source.mkdir()
+    (source / "A.jpg").write_bytes(_image())
+    (source / "B.jpg").write_bytes(b"not a picture")
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    photos = await prepare_actor_thumbs(data, dest, ActorThumbs(), tmp_path)
+    assert photos == {"A": str(dest / ".actors" / "A.jpg")}
+    assert Path(photos["A"]).read_bytes() == (source / "A.jpg").read_bytes()
 
 
 def _image(fmt="JPEG"):

@@ -41,7 +41,7 @@ from .actor_thumbs import ActorThumbs
 from .file import creat_folder, deal_old_files, get_file_info_v2, get_output_name, move_movie
 from .file_crawler import FileScraper
 from .image import add_mark
-from .nfo import get_nfo_data, prepare_actor_thumbs, write_nfo
+from .nfo import get_nfo_data, prepare_actor_thumbs, restore_missing_outline, write_nfo
 from .translate import translate_actor, translate_info, translate_title_outline
 from .utils import (
     add_definition_tag,
@@ -527,6 +527,8 @@ class Scraper:
             if res.thumb_fallback_sites:
                 thumb_candidates = self.file_scraper.thumb_candidates(task, res)
             res.letters = file_info.letters
+            if update_nfo and file_mode != FileMode.Single:
+                await restore_missing_outline(res, file_path)
             # 3. res.mosaic 在 crawl 中被更新, 实际上完全是由 file_info 的某些字段决定的, 和初始化 file_info.mosaic 的逻辑存在重复
             file_info.mosaic = res.mosaic
 
@@ -658,7 +660,7 @@ class Scraper:
             portraits = None
             if update_nfo:
                 portraits = group.create_task(
-                    LogBuffer.child(prepare_actor_thumbs, res, folder_new_path, self.actor_thumbs)
+                    LogBuffer.child(prepare_actor_thumbs, res, folder_new_path, self.actor_thumbs, folder_old_path)
                 )
 
             # 如果 final_pic_path 没处理过，这时才需要下载和加水印
