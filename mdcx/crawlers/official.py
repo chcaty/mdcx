@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 import re
 import time
+from urllib.parse import urljoin, urlsplit
 
 from lxml import etree
 
 from ..config.manager import manager
 from ..crawlers import prestige
 from ..models.log_buffer import LogBuffer
-from ..number import get_number_letters
+from ..number import get_number_letters, numbers_match
 
 
 def get_title(html):
@@ -93,10 +94,10 @@ def get_tag(html):
 def get_real_url(html, number):
     result = html.xpath('//a[@class="img hover"]')
     for each in result:
-        href = each.get("href")
-        poster = each.xpath("img/@data-src")[0]
-        if href.upper().endswith(number.upper().replace("-", "")):
-            return href, poster
+        href = each.get("href", "")
+        code = urlsplit(href).path.rstrip("/").rsplit("/", 1)[-1]
+        if numbers_match(number, code):
+            return href, each.xpath("string(img/@data-src)")
     return "", ""
 
 
@@ -147,6 +148,7 @@ async def main(
             LogBuffer.info().write(web_info + debug_info)
             raise Exception(debug_info)
         else:
+            real_url = urljoin(official_url, real_url)
             debug_info = f"番号地址: {real_url} "
             LogBuffer.info().write(web_info + debug_info)
 

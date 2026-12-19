@@ -7,30 +7,30 @@ from parsel import Selector
 from ..config.manager import manager
 from ..config.models import Website
 from ..models.types import CrawlerResult
+from ..number import numbers_match, split_number
 from .base import BaseCrawler, CralwerException, CrawlerData, DetailPageParser, extract_all_texts, extract_text
 
 
 class Parser(DetailPageParser):
     async def number(self, ctx, html: Selector) -> str:
-        result = extract_text(html, '//a[@class="button is-white copy-to-clipboard"]/@data-clipboard-text')
-        return result or ctx.input.number
+        return html.css(".copy-to-clipboard::attr(data-clipboard-text)").get("").strip()
 
     async def title(self, ctx, html: Selector) -> str:
-        return extract_text(html, 'string(//h2[@class="title is-4"]/strong[@class="current-title"])')
+        return html.css("h2.title .current-title").xpath("normalize-space(.)").get("")
 
     async def originaltitle(self, ctx, html: Selector) -> str:
-        return extract_text(html, 'string(//h2[@class="title is-4"]/span[@class="origin-title"])')
+        return html.css("h2.title .origin-title").xpath("normalize-space(.)").get("")
 
     async def actors(self, ctx, html: Selector) -> list[str]:
-        # parsel css 不支持 :has() 中的多个选择器, 这是一个已知问题: https://github.com/scrapy/cssselect/issues/138
-        return (
-            html.css("span:has(strong.female)")
-            .xpath("//strong[contains(@class, 'female')]/preceding-sibling::a/text()")
-            .getall()
-        )
+        # 新页面直接标记演员链接，旧页面在链接后放置性别标记。
+        links = html.css("a.actor-female, strong.female").xpath("self::a | self::strong/preceding-sibling::a[1]")
+        return list(dict.fromkeys(links.xpath("normalize-space(.)").getall()))
 
     async def all_actors(self, ctx, html: Selector) -> list[str]:
-        return (html.css("span:has(strong.female)") or html.css("span:has(strong.male)")).xpath("a/text()").getall()
+        links = html.css('.panel-block span.value a[href*="/actors/"], a.actor-female, a.actor-male')
+        if not links:
+            links = html.css("strong.female, strong.male").xpath("../a")
+        return list(dict.fromkeys(links.xpath("normalize-space(.)").getall()))
 
     async def studio(self, ctx, html: Selector) -> str:
         return extract_text(
@@ -168,30 +168,35 @@ class JavdbCrawler(BaseCrawler):
             raise CralwerException("搜索结果: 被 Cloudflare 5 秒盾拦截！请尝试更换cookie！")
 
         # 获取搜索结果
-        res_list = html.xpath("//a[@class='box']")
+        res_list = html.css("a.box[href]")
         if not res_list:
             return None
 
         info_list = []
         for each in res_list:
             href = extract_text(each, "@href")
-            title = extract_text(each, "div[@class='video-title']/strong/text()")
-            meta = extract_text(each, "div[@class='meta']/text()")
+            title = each.css(".video-title strong").xpath("normalize-space(.)").get("")
+            meta = each.css(".meta::text").get("").strip()
 
             if href:
                 info_list.append([href, title, meta])
 
-        # 精确匹配
-        number = ctx.input.number
+        number = ctx.input.number.strip()
+        if not number:
+            return None
         for href, title, meta in info_list:
-            if number.upper() in title.upper():
+            if numbers_match(number, title or meta):
                 return [urljoin(self.base_url, href)]
 
-        # 模糊匹配
-        clean_number = number.upper().replace(".", "").replace("-", "").replace(" ", "")
+        # 常规番号不能用子串匹配，避免 OAE-320 命中 OAE-3200。
+        if split_number(number):
+            return None
+
+        # 日期类等非标准番号可能分散在标题和日期两栏。
         for href, title, meta in info_list:
-            clean_content = (title + meta).upper().replace("-", "").replace(".", "").replace(" ", "")
-            if clean_number in clean_content:
+            if numbers_match(number, title + meta) or re.search(
+                rf"(?<![A-Z0-9]){re.escape(number)}(?![A-Z0-9])", title, re.IGNORECASE
+            ):
                 return [urljoin(self.base_url, href)]
 
         return None
@@ -202,7 +207,16 @@ class JavdbCrawler(BaseCrawler):
         javdbid = ""
         if r := re.search(r"/v/([a-zA-Z0-9]+)", detail_url):
             javdbid = r.group(1)
-        return await self.parser.parse(ctx, html, external_id=javdbid)
+        result = await self.parser.parse(ctx, html, external_id=javdbid)
+        if not result.title:
+            raise CralwerException("JavDB 详情页缺少影片标题")
+        expected = ctx.input.number
+        if not ctx.input.appoint_url and split_number(expected):
+            if not isinstance(result.number, str) or not numbers_match(expected, result.number):
+                raise CralwerException(f"JavDB 详情页番号不符，预期 {expected}，实际 {result.number or '缺失'}")
+        if not result.number:
+            result.number = expected
+        return result
 
     @override
     async def post_process(self, ctx, res: CrawlerResult) -> CrawlerResult:

@@ -2,13 +2,14 @@
 import asyncio
 import re
 import time
-from urllib.parse import urljoin
+from urllib.parse import unquote, urljoin, urlsplit
 
 from lxml import etree
 
 from ..config.enums import Website
 from ..config.manager import manager
 from ..models.log_buffer import LogBuffer
+from ..number import numbers_match, split_number
 
 _JAVBUS_REQUEST_INTERVAL = 0.5
 _javbus_request_lock = asyncio.Lock()
@@ -62,6 +63,8 @@ def getWebNumber(html, number):
         label_text = "".join(label.itertext()).strip().lower().rstrip(":：")
         if label_text not in {"識別碼", "识别码", "品番", "id"}:
             continue
+        if value := (label.tail or "").strip(" \n\r\t:："):
+            return value
         sibling = label.getnext()
         if sibling is not None:
             value = "".join(sibling.itertext()).strip()
@@ -228,15 +231,13 @@ async def get_real_url(number, url_type, javbus_url, headers):  # 获取详情�
         raise Exception("Cookie 无效！请重新填写 Cookie 或更新节点！")
 
     html = etree.fromstring(html_search, etree.HTMLParser())
-    url_list = html.xpath("//a[@class='movie-box']/@href")
+    url_list = html.xpath('//a[contains(concat(" ", normalize-space(@class), " "), " movie-box ")]/@href')
     for each in url_list:
-        each_url = each.upper().replace("-", "")
-        number_1 = "/" + number.upper().replace(".", "").replace("-", "")
-        number_2 = number_1 + "_"
-        if each_url.endswith(number_1) or number_2 in each_url:
+        code = unquote(urlsplit(each).path.rstrip("/").rsplit("/", 1)[-1])
+        if numbers_match(number, code) or numbers_match(number, code.partition("_")[0]):
             debug_info = f"番号地址: {each} "
             LogBuffer.info().write(debug_info)
-            return each
+            return urljoin(url_search, each)
     debug_info = "搜索结果: 未匹配到番号！"
     LogBuffer.info().write(debug_info)
     raise Exception(debug_info)
@@ -331,7 +332,13 @@ async def main(
             debug_info = "数据获取失败: 未获取到title"
             LogBuffer.info().write(debug_info)
             raise Exception(debug_info)
-        web_number = getWebNumber(html_info, requested_number)
+        web_number = getWebNumber(html_info, "")
+        if not web_number and not html_info.xpath('//div[contains(@class, "movie")]//a[contains(@class, "bigImage")]'):
+            raise ValueError("JavBus 返回的页面缺少影片详情，未获取到识别码")
+        if not appoint_url and split_number(requested_number):
+            if not numbers_match(requested_number, web_number):
+                raise ValueError(f"JavBus 详情页番号不符，预期 {requested_number}，实际 {web_number or '缺失'}")
+        web_number = web_number or requested_number
         number = restore_lookup_number(web_number, number_rewrite)
         title = clean_title_number(title, web_number, number)
         actor = getActor(html_info)  # 获取actor
