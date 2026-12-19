@@ -20,6 +20,7 @@ from ..signals import signal
 from ..utils import nfd2c, split_path
 from ..utils.file import copy_file_async, delete_file_async, move_file_async
 from ..utils.path import showFilePath
+from .pipeline import OutputPaths
 from .utils import render_name_template
 
 
@@ -352,9 +353,7 @@ def _generate_file_name(cd_part, file_info: FileInfo, res: CrawlersResult) -> st
     return file_name
 
 
-def get_output_name(
-    file_info: FileInfo, json_data: CrawlersResult, success_folder: Path, file_ex: str
-) -> tuple[Path, Path, Path, Path, Path, Path, str, Path, Path, Path]:
+def get_output_name(file_info: FileInfo, json_data: CrawlersResult, success_folder: Path, file_ex: str) -> OutputPaths:
     # =====================================================================================更新输出文件夹名
     folder_new_path, folder_name = _get_folder_path(success_folder, file_info, json_data)
     # =====================================================================================更新实体文件命名规则
@@ -385,7 +384,7 @@ def get_output_name(
     thumb_final_path = folder_new_path / thumb_final_name
     fanart_final_path = folder_new_path / fanart_final_name
 
-    return (
+    return OutputPaths(
         folder_new_path,
         file_new_path,
         nfo_new_path,

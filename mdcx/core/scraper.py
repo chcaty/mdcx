@@ -11,55 +11,32 @@ from PyQt5.QtWidgets import QMessageBox
 from ..base.file import (
     _clean_empty_fodlers,
     check_file,
-    copy_trailer_to_theme_videos,
     get_movie_list,
-    move_bif,
     move_file_to_failed_folder,
-    move_other_file,
-    move_torrent,
     newtdisk_creat_symlink,
-    pic_some_deal,
     save_success_list,
 )
-from ..base.image import extrafanart_copy2, extrafanart_extras_copy
-from ..config.enums import DownloadableFile, EmbyAction, ReadMode, Switch
+from ..config.enums import EmbyAction, Switch
 from ..config.extend import get_movie_path_setting
 from ..config.manager import manager
 from ..config.resources import resources
 from ..crawler import CrawlerProvider
 from ..models.enums import FileMode
-from ..models.flags import FileDoneDict, Flags
+from ..models.flags import Flags
 from ..models.log_buffer import LogBuffer
-from ..models.types import CrawlersResult, FileInfo, OtherInfo, ShowData
+from ..models.types import FileInfo, ShowData
 from ..signals import signal
 from ..tools.emby_actor_image import update_emby_actor_photo
 from ..tools.emby_actor_info import creat_kodi_actors
 from ..utils import executor, get_current_time, get_real_time, get_used_time, split_path
-from ..utils.file import copy_file_async, move_file_async
 from ..utils.path import is_descendant
 from .actor_thumbs import ActorThumbs
-from .file import creat_folder, deal_old_files, get_file_info_v2, get_output_name, move_movie
+from .file import get_file_info_v2
 from .file_crawler import FileScraper
-from .image import add_mark
-from .nfo import get_nfo_data, missing_nfo_fields, prepare_actor_thumbs, restore_missing_outline, write_nfo
-from .translate import translate_actor, translate_info, translate_title_outline
-from .utils import (
-    add_definition_tag,
-    deal_some_field,
-    get_video_size,
-    replace_special_word,
-    replace_word,
-    show_movie_info,
-    show_result,
-)
-from .web import (
-    extrafanart_download,
-    fanart_download,
-    poster_download,
-    thumb_download,
-    trailer_download,
-    verify_main_images,
-)
+from .movie_assets import MovieSidecars, download_artwork
+from .movie_metadata import MovieMetadata
+from .movie_output import MovieStorage
+from .pipeline import FilePipeline, FilePolicy, Result
 
 if TYPE_CHECKING:
     from ..crawler import CrawlerProviderProtocol
@@ -69,10 +46,22 @@ class StopScrape(Exception): ...
 
 
 class Scraper:
-    def __init__(self, crawler_provider: "CrawlerProviderProtocol"):
+    def __init__(self, crawler_provider: "CrawlerProviderProtocol", *, pipeline: FilePipeline | None = None):
         self.crawler_provider = crawler_provider
         self.file_scraper = FileScraper(manager.config, crawler_provider)
         self.actor_thumbs = ActorThumbs(self.file_scraper.cast_photos)
+        self.pipeline = (
+            pipeline
+            if pipeline is not None
+            else FilePipeline(
+                policy=FilePolicy.from_config(manager.config),
+                check=check_file,
+                metadata=MovieMetadata(self.file_scraper),
+                storage=MovieStorage(manager.config, Flags, get_movie_path_setting),
+                nfo=MovieSidecars(self.actor_thumbs),
+                artwork=download_artwork,
+            )
+        )
         self._file_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
     async def run(self, file_mode: FileMode, movie_list: list[Path] | None) -> None:
@@ -438,325 +427,8 @@ class Scraper:
 
         LogBuffer.clear_thread()
 
-    async def _process_one_file(
-        self, file_info: FileInfo, file_mode: FileMode
-    ) -> tuple[CrawlersResult | None, OtherInfo | None]:
-        # 处理单个文件刮削
-        # 初始化所需变量
-        start_time = time.time()
-        read_mode = manager.config.read_mode
-        file_escape_size = float(manager.config.file_size)
-        file_path = file_info.file_path
-
-        # 获取文件信息
-        movie_number = file_info.number
-        folder_old_path = file_info.folder_path
-        file_name = file_info.file_name
-        file_ex = file_info.file_ex
-        sub_list = file_info.sub_list
-
-        # 获取设置的媒体目录、失败目录、成功目录
-        paths = get_movie_path_setting(file_path)
-        success_folder = paths.success_folder
-        movie_path = paths.movie_path
-
-        # 检查文件大小
-        result = await check_file(file_path, file_escape_size)
-        if not result:
-            # res.outline = split_path(file_path)[1]
-            # res.tag = file_path
-            return None, None
-
-        is_nfo_existed = False
-        res = CrawlersResult.empty()  # todo 保证所有路径上均有 res 值
-        # 读取模式
-        file_can_download = True
-        if manager.config.main_mode == 4:
-            nfo_data, info = await get_nfo_data(file_path, movie_number)
-            if nfo_data:  # 有nfo
-                is_nfo_existed = True
-                res = nfo_data
-                movie_number = nfo_data.number
-                if "has_nfo_update" not in read_mode:  # 不更新并返回
-                    show_result(res, start_time)
-                    show_movie_info(file_info, nfo_data)
-                    LogBuffer.log().write(f"\n 🙉 [Movie] {file_path}")
-                    await save_success_list(file_path, file_path)  # 保存成功列表
-                    return nfo_data, info
-
-                # 读取模式要不要下载图片等文件
-                if "read_download_again" not in read_mode:
-                    file_can_download = False
-            else:
-                if "no_nfo_scrape" not in read_mode:  # 无 nfo 且未勾选 「无nfo时，刮削并执行更新模式」
-                    return None, None
-
-        # 判断是否write_nfo
-        update_nfo = True
-        # 不写nfo的情况：
-        if manager.config.main_mode == 2 and Switch.SORT_DEL in manager.config.switch_on:
-            # 2模式勾选“删除本地已下载的nfo文件”（暂无效，会直接return）
-            update_nfo = False
-        elif manager.config.main_mode in [1, 2, 3] or (
-            manager.config.main_mode == 4 and not is_nfo_existed and ReadMode.NO_NFO_SCRAPE in read_mode
-        ):
-            # 1、2、3模式，或4模式启用了“本地之前刮削失败和没有nfo的文件重新刮削”（变量命名有点问题，存在"no_nfo_scrape"意思其实是要刮削）
-            # 且
-            if DownloadableFile.NFO not in manager.config.download_files:
-                # [下载]处不勾选下载nfo时
-                update_nfo = False
-            if DownloadableFile.NFO in manager.config.keep_files and is_nfo_existed:
-                # [下载]处勾选保留nfo且nfo存在时
-                update_nfo = False
-        elif manager.config.main_mode == 4:
-            # 4（读取）模式默认不写nfo
-            update_nfo = False
-            # 除非
-            if is_nfo_existed and ReadMode.HAS_NFO_UPDATE in read_mode and ReadMode.READ_UPDATE_NFO in read_mode:
-                # 启用"允许(使用本地 nfo)更新 nfo 文件"时
-                update_nfo = True
-
-        # 本地 NFO 按文件读取，网络元数据由 FileScraper 在批次内复用。
-        thumb_candidates = None
-        if not is_nfo_existed:
-            task = file_info.crawl_task()
-            res = await self.file_scraper.run(task, file_mode)
-            if res is None:
-                return None, None
-            # 处理 FileInfo 和 CrawlersResult 的共同字段, 即 number/mosaic/letters
-            # todo 理想情况, crawl 后应该以 res 为准, 后续不应再访问 file_info 的相关字段
-            # todo 注意, 实际上目前各 crawler 返回的 mosaic 和 number 字段并未被使用
-            # 1. number 在 crawl 中被更新, 当前只可能取 file_info.number/short_number/appoint_number
-            # 2. letters 在 crawl 过程不会变化, 直接取 file_info 的值
-            if res.thumb_fallback_sites:
-                thumb_candidates = self.file_scraper.thumb_candidates(task, res)
-            res.letters = file_info.letters
-            if update_nfo and file_mode != FileMode.Single:
-                await restore_missing_outline(res, file_path)
-            # 3. res.mosaic 在 crawl 中被更新, 实际上完全是由 file_info 的某些字段决定的, 和初始化 file_info.mosaic 的逻辑存在重复
-            file_info.mosaic = res.mosaic
-
-        # 显示json_data结果或日志
-        show_result(res, start_time)
-
-        # 缓存不含文件相关的字段，按本文件的字幕和标记独立处理。
-        if update_nfo:
-            deal_some_field(res)  # 处理字段
-            replace_special_word(res)  # 替换特殊字符
-            await translate_title_outline(res, file_info.cd_part, movie_number)  # 翻译json_data（标题/介绍）
-            deal_some_field(res)  # 再处理一遍字段，翻译后可能出现要去除的内容
-            await translate_actor(res)  # 映射输出演员名/信息
-            translate_info(res, file_info.has_sub)  # 映射输出标签等信息
-            replace_word(res)
-
-        # 更新视频分辨率
-        definition, codec = await get_video_size(file_path)
-        file_info.definition, file_info.codec = definition, codec
-        add_definition_tag(res, definition, codec)
-
-        # 显示json_data内容
-        show_movie_info(file_info, res)
-
-        # 生成输出文件夹和输出文件的路径
-        (
-            folder_new_path,
-            file_new_path,
-            nfo_new_path,
-            poster_new_path_with_filename,
-            thumb_new_path_with_filename,
-            fanart_new_path_with_filename,
-            naming_rule,
-            poster_final_path,
-            thumb_final_path,
-            fanart_final_path,
-        ) = get_output_name(file_info, res, success_folder, file_ex)
-
-        # 判断输出文件的路径是否重复
-        if manager.config.soft_link == 0:
-            done_file_new_path_list = Flags.file_new_path_dic.get(file_new_path)
-            if not done_file_new_path_list:  # 如果字典中不存在同名的情况，存入列表，继续刮削
-                Flags.file_new_path_dic[file_new_path] = [file_path]
-            else:
-                done_file_new_path_list.append(file_path)  # 已存在时，添加到列表，停止刮削
-                done_file_new_path_list.sort(reverse=True)
-                LogBuffer.error().write(
-                    "存在重复文件（指刮削后的文件路径相同！），请检查:\n    🍁 "
-                    + "\n    🍁 ".join(str(path) for path in done_file_new_path_list)
-                )
-                res.outline = split_path(str(file_path))[1]
-                res.tag = str(file_path)
-                return None, None
-
-        # 判断输出文件夹和文件是否已存在，如无则创建输出文件夹
-        other = OtherInfo.empty()
-        if not await creat_folder(
-            other,
-            res,
-            folder_new_path,
-            file_path,
-            file_new_path,
-            thumb_new_path_with_filename,
-            poster_new_path_with_filename,
-        ):
-            return None, None
-
-        # 初始化图片已下载地址的字典
-        if not Flags.file_done_dic.get(res.number):
-            Flags.file_done_dic[res.number] = FileDoneDict(
-                poster=None,
-                thumb=None,
-                fanart=None,
-                trailer=None,
-                local_poster=None,
-                local_thumb=None,
-                local_fanart=None,
-                local_trailer=None,
-            )
-
-        # 视频模式（原来叫整理模式）
-        # 视频模式（仅根据刮削数据把电影命名为番号并分类到对应目录名称的文件夹下）
-        if manager.config.main_mode == 2:
-            # 移动文件
-            if await move_movie(other, file_info, file_path, file_new_path):
-                if Switch.SORT_DEL in manager.config.switch_on:
-                    await deal_old_files(
-                        res.number,
-                        other,
-                        folder_old_path,
-                        folder_new_path,
-                        file_path,
-                        # file_new_path,
-                        thumb_new_path_with_filename,
-                        poster_new_path_with_filename,
-                        fanart_new_path_with_filename,
-                        nfo_new_path,
-                        # file_ex,
-                        poster_final_path,
-                        thumb_final_path,
-                        fanart_final_path,
-                    )  # 清理旧的thumb、poster、fanart、nfo
-                await save_success_list(file_path, file_new_path)  # 保存成功列表
-                return res, other
-            else:
-                # 返回MDCx1_1main, 继续处理下一个文件
-                return None, None
-
-        # 清理旧的thumb、poster、fanart、extrafanart、nfo
-        pic_final_catched, single_folder_catched = await deal_old_files(
-            res.number,
-            other,
-            folder_old_path,
-            folder_new_path,
-            file_path,
-            # file_new_path,
-            thumb_new_path_with_filename,
-            poster_new_path_with_filename,
-            fanart_new_path_with_filename,
-            nfo_new_path,
-            # file_ex,
-            poster_final_path,
-            thumb_final_path,
-            fanart_final_path,
-        )
-
-        # 头像独立于主图和剧照。提前启动，退出文件处理前必须收回子任务。
-        async with asyncio.TaskGroup() as group:
-            portraits = None
-            if update_nfo:
-                portraits = group.create_task(
-                    LogBuffer.child(prepare_actor_thumbs, res, folder_new_path, self.actor_thumbs, folder_old_path)
-                )
-
-            # 如果 final_pic_path 没处理过，这时才需要下载和加水印
-            if pic_final_catched and file_can_download:
-                # 下载thumb
-                if not await thumb_download(
-                    res, other, file_info.cd_part, folder_new_path, thumb_final_path, thumb_candidates
-                ):
-                    if portraits:
-                        portraits.cancel()
-                    return None, None
-
-                # 下载艺术图
-                await fanart_download(res.number, other, file_info.cd_part, fanart_final_path)
-
-                # 下载poster
-                if not await poster_download(res, other, file_info.cd_part, folder_new_path, poster_final_path):
-                    if portraits:
-                        portraits.cancel()
-                    return None, None
-
-                # 清理冗余图片
-                await pic_some_deal(res.number, thumb_final_path, fanart_final_path)
-
-                # 加水印
-                await add_mark(other, file_info, res.mosaic)
-
-                if not await verify_main_images(other, thumb_final_path, poster_final_path, fanart_final_path):
-                    if portraits:
-                        portraits.cancel()
-                    return None, None
-
-                # 下载剧照和剧照副本
-                if single_folder_catched:
-                    stills = await extrafanart_download(res.extrafanart, res.extrafanart_from, folder_new_path)
-                    if stills is False:
-                        other.missing.append("剧照")
-                    await extrafanart_copy2(folder_new_path)
-                    await extrafanart_extras_copy(folder_new_path)
-
-                # 下载trailer、复制主题视频
-                # 因为 trailer也有带文件名，不带文件名两种情况，不能使用pic_final_catched。比如图片不带文件名，trailer带文件名这种场景需要支持每个分集去下载trailer
-                await trailer_download(res, folder_new_path, folder_old_path, naming_rule)
-                await copy_trailer_to_theme_videos(folder_new_path, naming_rule)
-
-        # 生成nfo文件
-        if portraits:
-            other.missing.extend(missing_nfo_fields(res, portraits.result()))
-        if not await write_nfo(
-            file_info,
-            res,
-            nfo_new_path,
-            folder_new_path,
-            update_nfo,
-            prepared_thumbs=portraits.result() if portraits else None,
-        ):
-            return None, None
-
-        # 移动字幕、种子、bif、trailer、其他文件
-        if file_info.has_sub:
-            await move_sub(folder_old_path, folder_new_path, file_name, sub_list, naming_rule)
-        await move_torrent(folder_old_path, folder_new_path, file_name, movie_number, naming_rule)
-        await move_bif(folder_old_path, folder_new_path, file_name, naming_rule)
-        # self.move_trailer_video(folder_old_path, folder_new_path, file_name, naming_rule)
-        await move_other_file(res.number, folder_old_path, folder_new_path, file_name, naming_rule)
-
-        # 移动文件
-        if not await move_movie(other, file_info, file_path, file_new_path):
-            return None, None
-        await save_success_list(file_path, file_new_path)  # 保存成功列表
-
-        # 创建软链接及复制文件
-        if manager.config.auto_link:
-            if manager.config.success_file_move:
-                # 此时 folder_new_path 在 success_folder 目录下
-                target_dir = Path(manager.config.localdisk_path) / folder_new_path.relative_to(
-                    success_folder, walk_up=True
-                )
-            else:
-                # 此时 folder_new_path == folder_old_path 且在 movie_path 目录下
-                target_dir = Path(manager.config.localdisk_path) / folder_old_path.relative_to(movie_path, walk_up=True)
-            copy = Switch.COPY_NETDISK_NFO in manager.config.switch_on
-            await newtdisk_creat_symlink(copy, folder_new_path, target_dir)
-
-        # json添加封面缩略图路径
-        other.poster_path = poster_final_path
-        other.thumb_path = thumb_final_path
-        other.fanart_path = fanart_final_path
-        if not await aiofiles.os.path.exists(thumb_final_path) and await aiofiles.os.path.exists(fanart_final_path):
-            other.thumb_path = fanart_final_path
-
-        return res, other
+    async def _process_one_file(self, file_info: FileInfo, file_mode: FileMode) -> Result:
+        return await self.pipeline.run(file_info, file_mode)
 
     def _check_stop(self, show_name: str) -> None:
         if signal.stop:
@@ -842,42 +514,3 @@ def again_search() -> None:
     new_movie_list = list(Flags.new_again_dic.keys())
     Flags.again_dic.clear()
     start_new_scrape(FileMode.Again, new_movie_list)
-
-
-async def move_sub(
-    folder_old_path: Path,
-    folder_new_path: Path,
-    file_name: str,
-    sub_list: list[str],
-    naming_rule: str,
-) -> None:
-    copy_flag = False
-
-    # 更新模式 或 读取模式
-    if manager.config.main_mode > 2:
-        if manager.config.update_mode == "c" and not manager.config.success_file_rename:
-            return
-
-    # 软硬链接开时，复制字幕（EMBY 显示字幕）
-    elif manager.config.soft_link > 0:
-        copy_flag = True
-
-    # 成功移动关、成功重命名关时，返回
-    elif not manager.config.success_file_move and not manager.config.success_file_rename:
-        return
-
-    for sub in sub_list:
-        sub_old_path = str(folder_old_path / (file_name + sub))
-        sub_new_path = str(folder_new_path / (naming_rule + sub))
-        sub_new_path_chs = str(folder_new_path / (naming_rule + ".chs" + sub))
-        if manager.config.subtitle_add_chs and ".chs" not in sub:
-            sub_new_path = sub_new_path_chs
-        if await aiofiles.os.path.exists(sub_old_path) and not await aiofiles.os.path.exists(sub_new_path):
-            if copy_flag:
-                if not await copy_file_async(sub_old_path, sub_new_path):
-                    LogBuffer.log().write("\n 🔴 Sub copy failed!")
-                    return
-            elif not await move_file_async(sub_old_path, sub_new_path):
-                LogBuffer.log().write("\n 🔴 Sub move failed!")
-                return
-        LogBuffer.log().write("\n 🍀 Sub done!")
