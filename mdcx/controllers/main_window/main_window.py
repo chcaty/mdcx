@@ -1,4 +1,3 @@
-import asyncio
 import os
 import re
 import shutil
@@ -6,12 +5,11 @@ import threading
 import time
 import traceback
 import webbrowser
-from concurrent.futures import Future
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
 from PyQt5.QtCore import QEvent, QPoint, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QCursor, QHoverEvent, QIcon, QKeySequence, QPixmap
+from PyQt5.QtGui import QCursor, QHoverEvent, QIcon, QKeySequence
 from PyQt5.QtWidgets import (
     QAction,
     QApplication,
@@ -45,7 +43,7 @@ from mdcx.config.resources import resources
 from mdcx.consts import IS_WINDOWS, LOCAL_VERSION
 from mdcx.core.commands import ScrapeService, UnsupportedSite
 from mdcx.core.nfo import write_nfo
-from mdcx.image import Preview, read_preview
+from mdcx.image import Preview
 from mdcx.models.enums import FileMode
 from mdcx.models.flags import Flags
 from mdcx.models.types import CrawlersResult, FileInfo, ShowData
@@ -64,6 +62,7 @@ from ..cut_window import CutWindow
 from .handlers import show_netstatus
 from .init import Init_QSystemTrayIcon, Init_Singal, Init_Ui, init_QTreeWidget
 from .load_config import load_config
+from .results import ResultPresenter
 from .resume import get_remain_list
 from .save_config import save_config
 from .style import set_dark_style, set_style
@@ -84,8 +83,6 @@ class MyMAinWindow(QMainWindow):
     set_javbus_status = pyqtSignal(str)  # javbus 检查状态更新
     set_label_file_path = pyqtSignal(str)  # 主界面更新路径信息显示
     set_pic_pixmap = pyqtSignal(int, object, object)  # 预览序号、封面、缩略图
-    _preview_id = 0
-    _preview_future: Future[None] | None = None
     change_to_mainpage = pyqtSignal(str)  # 切换到主界面
     label_result = pyqtSignal(str)
     pushButton_start_cap = pyqtSignal(str)
@@ -156,6 +153,7 @@ class MyMAinWindow(QMainWindow):
         resources.get_fonts()
         self.Ui = Ui_MDCx()  # 实例化 Ui
         self.Ui.setupUi(self)  # 初始化 Ui
+        self.results = ResultPresenter(self.Ui, executor.submit, self.set_pic_pixmap.emit)
         self.cutwindow = CutWindow(self)
         self.Init_Singal()  # 信号连接
         self.Init_Ui()  # 设置Ui初始状态
@@ -779,19 +777,9 @@ class MyMAinWindow(QMainWindow):
         self.Ui.progressBar_scrape.setProperty("value", value)
 
     # region 刮削结果显示
-    def _selected_result(self) -> ShowData | None:
-        items = self.Ui.treeWidget_number.selectedItems()
-        return items[0].data(0, Qt.UserRole) if items else None
-
     def show_list_name(self, status: Literal["succ", "fail"], show_data: ShowData, real_number=""):
-        # 成功、失败分别计数，多条记录可能有相同的显示名。
-        if not show_data.data.number:
-            show_data.data.number = real_number
         parent = self.item_succ if status == "succ" else self.item_fail
-        node = QTreeWidgetItem([show_data.show_name])
-        node.setData(0, Qt.UserRole, show_data)
-        parent.addChild(node)
-        if self._selected_result() is None and self.Ui.widget_nfo.isHidden():
+        if self.results.append(parent, show_data, real_number):
             self.set_main_info(show_data)
 
     def set_main_info(self, show_data: "ShowData | None"):
@@ -807,106 +795,24 @@ class MyMAinWindow(QMainWindow):
             file_info = FileInfo.empty()
             data = CrawlersResult.empty()
         try:
-            number = data.number
-            self.Ui.label_number.setToolTip(number)
-            if len(number) > 11:
-                number = number[:10] + "……"
-            self.Ui.label_number.setText(number)
-            actor = str(data.actor)
-            if data.all_actor and NfoInclude.ACTOR_ALL in manager.config.nfo_include_new:
-                actor = str(data.all_actor)
-            self.Ui.label_actor.setToolTip(actor)
-            if number and not actor:
-                actor = manager.config.actor_no_name
-            if len(actor) > 10:
-                actor = actor[:9] + "……"
-            self.Ui.label_actor.setText(actor)
-            self.file_main_open_path = file_info.file_path  # 文件路径
-
-            title = data.title.split("\n")[0].strip(" :")
-            self.Ui.label_title.setToolTip(title)
-            if len(title) > 27:
-                title = title[:25] + "……"
-            self.Ui.label_title.setText(title)
-            outline = str(data.outline)
-            self.Ui.label_outline.setToolTip(outline)
-            if len(outline) > 38:
-                outline = outline[:36] + "……"
-            self.Ui.label_outline.setText(outline)
-            tag = str(data.tag).strip(" [',']").replace("'", "")
-            self.Ui.label_tag.setToolTip(tag)
-            if len(tag) > 76:
-                tag = tag[:75] + "……"
-            self.Ui.label_tag.setText(tag)
-            self.Ui.label_release.setText(str(data.release))
-            self.Ui.label_release.setToolTip(str(data.release))
-            runtime = f"{data.runtime} 分钟" if data.runtime else ""
-            self.Ui.label_runtime.setText(runtime)
-            self.Ui.label_runtime.setToolTip(runtime)
-            self.Ui.label_director.setText(str(data.director))
-            self.Ui.label_director.setToolTip(str(data.director))
-            series = str(data.series)
-            self.Ui.label_series.setToolTip(series)
-            if len(series) > 32:
-                series = series[:31] + "……"
-            self.Ui.label_series.setText(series)
-            self.Ui.label_studio.setText(data.studio)
-            self.Ui.label_studio.setToolTip(data.studio)
-            self.Ui.label_publish.setText(data.publisher)
-            self.Ui.label_publish.setToolTip(data.publisher)
-            self.Ui.label_poster.setToolTip("点击裁剪图片")
-            self.Ui.label_thumb.setToolTip("点击裁剪图片")
+            self.file_main_open_path = file_info.file_path
+            self.results.details(data, manager.config)
             self._refresh_preview()
         except Exception:
             if not signal_qt.stop:
                 signal_qt.show_traceback_log(traceback.format_exc())
 
     def _refresh_preview(self):
-        self._preview_id += 1
-        if self._preview_future is not None:
-            self._preview_future.cancel()
-            self._preview_future = None
-        enabled = self.Ui.checkBox_cover.isChecked()
-        self.Ui.label_poster.setText("暂无封面图" if enabled else "封面图")
-        self.Ui.label_thumb.setText("暂无缩略图" if enabled else "缩略图")
-        self.Ui.label_poster.resize(156, 220)
-        self.Ui.label_thumb.resize(328, 220)
-        self.Ui.label_poster_size.clear()
-        self.Ui.label_thumb_size.clear()
-        if not enabled or self.show_data is None:
-            return
-        other = self.show_data.other
-        if other.poster_path or other.thumb_path or other.fanart_path:
-            self._preview_future = executor.submit(self._load_preview(self._preview_id, self.show_data))
-
-    async def _load_preview(self, request_id: int, result: ShowData):
-        other, data = result.other, result.data
-        poster = await asyncio.to_thread(read_preview, other.poster_path, poster=True, source=data.poster_from)
-        thumb = await asyncio.to_thread(
-            read_preview, other.thumb_path, poster=False, source=data.thumb_from, fallback=other.fanart_path
-        )
-        self.set_pic_pixmap.emit(request_id, poster, thumb)
+        self.results.refresh(self.show_data)
 
     def resize_label_and_setpixmap(self, request_id: int, poster: Preview, thumb: Preview):
-        # 信号可能在切换条目之前已入队，必须在主线程应用时再次核对。
-        if request_id != self._preview_id:
-            return
-        descriptions = []
-        for label, preview in ((self.Ui.label_poster, poster), (self.Ui.label_thumb, thumb)):
-            if preview.image is not None:
-                pixmap = QPixmap.fromImage(preview.image)
-                label.resize(pixmap.size())
-                label.setPixmap(pixmap)
-                descriptions.append(preview.text)
-            else:
-                label.setText(preview.text)
-        self.Ui.label_poster_size.setText(" ".join(descriptions))
+        self.results.display(request_id, poster, thumb)
 
     # endregion
 
     # 主界面-点击树状条目
     def treeWidget_number_clicked(self):
-        selected = self._selected_result()
+        selected = self.results.selected()
         if selected is None:
             return
         self.set_main_info(selected)

@@ -9,6 +9,8 @@ from PyQt5.QtWidgets import QApplication, QMainWindow, QTreeWidgetItem
 from mdcx.config.manager import manager
 from mdcx.config.models import Config
 from mdcx.controllers.main_window import main_window
+from mdcx.controllers.main_window.results import ResultPresenter
+from mdcx.image import read_preview
 from mdcx.models.types import ShowData
 
 
@@ -25,6 +27,7 @@ def window(monkeypatch, qt_app):
     QMainWindow.__init__(w)
     w.Ui = main_window.Ui_MDCx()
     w.Ui.setupUi(w)
+    w.results = ResultPresenter(w.Ui, main_window.executor.submit, w.set_pic_pixmap.emit)
     w.Ui.widget_nfo.hide()
     w.Ui.checkBox_cover.setChecked(False)
     w.item_succ = QTreeWidgetItem(w.Ui.treeWidget_number, ["成功"])
@@ -104,9 +107,9 @@ def test_queued_previews_cannot_overwrite_selection_or_disabled_cover(window, qt
     window.Ui.checkBox_cover.setChecked(True)
     window.show_list_name("succ", first)
     # 后台已完成，故意推迟 Qt 处理已入队的信号，直到用户切换条目。
-    window._preview_future.result(timeout=5)
+    window.results.pending.result(timeout=5)
     window.show_list_name("succ", second)
-    window._preview_future.result(timeout=5)
+    window.results.pending.result(timeout=5)
     qt_app.processEvents()
     assert window.Ui.label_poster.text() == "暂无封面图"
     assert window.Ui.label_thumb.pixmap() is not None
@@ -114,13 +117,13 @@ def test_queued_previews_cannot_overwrite_selection_or_disabled_cover(window, qt
     window.Ui.treeWidget_number.setCurrentItem(window.item_succ.child(0))
     assert window.Ui.label_thumb.pixmap() is None
     assert not window.Ui.label_poster_size.text()
-    window._preview_future.result(timeout=5)
+    window.results.pending.result(timeout=5)
     window.Ui.checkBox_cover.setChecked(False)
     qt_app.processEvents()
     assert window.Ui.label_poster.text() == "封面图"
     assert not window.Ui.label_poster_size.text()
     window.Ui.checkBox_cover.setChecked(True)
-    window._preview_future.result(timeout=5)
+    window.results.pending.result(timeout=5)
     qt_app.processEvents()
     assert window.Ui.label_poster.pixmap() is not None
     assert window.Ui.label_thumb.text() == "暂无缩略图"
@@ -131,6 +134,6 @@ def test_queued_previews_cannot_overwrite_selection_or_disabled_cover(window, qt
 def test_preview_never_removes_an_unreadable_file(tmp_path):
     path = tmp_path / "incomplete.jpg"
     path.write_bytes(b"incomplete")
-    preview = main_window.read_preview(path, poster=True, source="test")
+    preview = read_preview(path, poster=True, source="test")
     assert preview.image is None
     assert path.read_bytes() == b"incomplete"
