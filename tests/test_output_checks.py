@@ -1,4 +1,3 @@
-from unittest.mock import AsyncMock
 
 import pytest
 from PIL import Image
@@ -35,7 +34,6 @@ async def test_partial_stills_and_repair(tmp_path, monkeypatch):
         return True
 
     monkeypatch.setattr("mdcx.base.web.download_file_with_filepath", download)
-    monkeypatch.setattr(web, "check_url", AsyncMock(return_value=None))
     assert not await web.extrafanart_download(["bad", "second", "third"], "test", tmp_path)
     folder = tmp_path / "extrafanart"
     assert len(list(folder.iterdir())) == 2

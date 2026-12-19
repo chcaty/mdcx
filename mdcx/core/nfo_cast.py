@@ -6,10 +6,12 @@ from ..config.enums import (
 )
 from ..config.manager import manager
 from ..config.models import Config
+from ..config.resources import resources
 from ..gen.field_enums import CrawlerResultFields
 from ..models.log_buffer import LogBuffer
 from ..models.types import CrawlersResult
 from .actor_thumbs import ActorThumbs
+from .portrait_sources import PortraitSources
 
 
 def _nfo_actors(data: CrawlersResult, config: Config) -> list[str]:
@@ -55,14 +57,14 @@ async def prepare_actor_thumbs(
     online = EmbyAction.ACTOR_PHOTO_NET in config.emby_on
     thumbs = data.actor_thumbs.copy() if online or config.main_mode == 4 else {}
     try:
+        if portraits is None:
+            portraits = ActorThumbs(sources=PortraitSources(config, resources, manager.computed.async_client))
         if config.nfo_actor_local:
-            return await (portraits or ActorThumbs()).local(
-                actors, thumbs, output_dir, source_dir=source_dir, movie=data
-            )
+            return await portraits.local(actors, thumbs, output_dir, source_dir=source_dir, movie=data)
         if online and config.main_mode != 4:
             missing = [name for name in actors if name not in thumbs]
             if missing:
-                thumbs.update(await (portraits or ActorThumbs()).resolve(missing))
+                thumbs.update(await portraits.resolve(missing))
     except Exception as exc:
         LogBuffer.log().write(f"\n 头像获取失败，继续写入演员信息 ({type(exc).__name__})")
         if config.nfo_actor_local:

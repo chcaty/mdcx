@@ -15,6 +15,7 @@ from mdcx.config.resources import resources
 from mdcx.core.actor_thumbs import KRONE, LIGHT, ActorThumbs
 from mdcx.core.local_portraits import jellyfin_path
 from mdcx.core.nfo import get_nfo_data, prepare_actor_thumbs, restore_missing_outline, write_nfo
+from mdcx.core.portrait_sources import PortraitSources
 from mdcx.models.log_buffer import LogBuffer
 from mdcx.models.types import CrawlersResult, FileInfo
 
@@ -377,3 +378,21 @@ def test_map_paths(tmp_path):
         jellyfin_path(path, str(tmp_path / "other"), "/data")
     with pytest.raises(ValueError):
         jellyfin_path(path, str(tmp_path), "relative")
+
+
+@pytest.mark.asyncio
+async def test_injected_portrait_sources_are_scoped(tmp_path):
+    directory = Mock()
+    directory.get_actor_data.return_value = {"jp": "Actor", "keyword": []}
+    directory.u.side_effect = lambda name: tmp_path / name
+    client = Mock(get_json=AsyncMock(return_value=({"Content": {"A": {"Actor.jpg": "a.jpg"}}}, "")))
+    config = Config()
+    config.gfriends_github = "https://github.com/example/Actors"
+    sources = PortraitSources(config, directory, client)
+    actor = ActorThumbs(sources=sources)
+    result = await actor.resolve(["Alias"])
+    root = "https://raw.githubusercontent.com/example/Actors/master"
+    client.get_json.assert_awaited_once_with(root + "/Filetree.json")
+    assert result == {"Alias": root + "/Content/A/a.jpg"}
+    assert sources.trusted_portrait(result["Alias"])
+    assert not sources.trusted_portrait("https://raw.githubusercontent.com/other/Actors/master/Content/A/a.jpg")

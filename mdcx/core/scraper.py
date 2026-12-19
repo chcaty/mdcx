@@ -1,6 +1,7 @@
 import asyncio
 import time
 import traceback
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
@@ -31,12 +32,14 @@ from ..tools.emby_actor_info import creat_kodi_actors
 from ..utils import executor, get_current_time, get_real_time, get_used_time, split_path
 from ..utils.path import is_descendant
 from .actor_thumbs import ActorThumbs
+from .artwork_context import ArtworkContext
 from .file import get_file_info_v2
 from .file_crawler import FileScraper
 from .movie_assets import MovieSidecars, download_artwork
 from .movie_metadata import MovieMetadata
 from .movie_output import MovieStorage
 from .pipeline import FilePipeline, FilePolicy, Result
+from .portrait_sources import PortraitSources
 
 if TYPE_CHECKING:
     from ..crawler import CrawlerProviderProtocol
@@ -49,7 +52,10 @@ class Scraper:
     def __init__(self, crawler_provider: "CrawlerProviderProtocol", *, pipeline: FilePipeline | None = None):
         self.crawler_provider = crawler_provider
         self.file_scraper = FileScraper(manager.config, crawler_provider)
-        self.actor_thumbs = ActorThumbs(self.file_scraper.cast_photos)
+        self.actor_thumbs = ActorThumbs(
+            self.file_scraper.cast_photos,
+            sources=PortraitSources(manager.config, resources, manager.computed.async_client),
+        )
         self.pipeline = (
             pipeline
             if pipeline is not None
@@ -59,7 +65,7 @@ class Scraper:
                 metadata=MovieMetadata(self.file_scraper, manager.config),
                 storage=MovieStorage(manager.config, Flags, get_movie_path_setting),
                 nfo=MovieSidecars(self.actor_thumbs, manager.config),
-                artwork=download_artwork,
+                artwork=partial(download_artwork, context=ArtworkContext(manager.config, manager.computed, Flags)),
             )
         )
         self._file_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
