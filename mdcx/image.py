@@ -1,50 +1,44 @@
 import asyncio
 import traceback
 from pathlib import Path
+from typing import NamedTuple
 
-import aiofiles.os
 from PIL import Image, ImageFilter
-from PyQt5.QtGui import QImageReader, QPixmap
+from PyQt5.QtCore import Qt
+from PyQt5.QtGui import QImage, QImageReader
 
 from .signals import signal
-from .utils.file import delete_file_async
 
 
-async def get_pixmap(pic_path: Path, poster=True, pic_from=""):
+class Preview(NamedTuple):
+    image: QImage | None
+    text: str
+
+
+def read_preview(path: Path | None, *, poster: bool, source: str, fallback: Path | None = None) -> Preview:
+    """后台只读本地图片，按显示尺寸解码。在 GUI 线程中再创建 QPixmap。"""
+    name = "封面图" if poster else "缩略图"
     try:
-        # 使用 QImageReader 加载，适合加载大文件，pixmap适合显示
-        # 判断是否可读取
-        img = QImageReader(pic_path.as_posix())
-        if img.canRead():
-            img = img.read()
-            pix = QPixmap(img)
-            pic_width = img.size().width()
-            pic_height = img.size().height()
-            pic_file_size = int(await aiofiles.os.path.getsize(pic_path) / 1024)
-            if pic_width and pic_height:
-                if poster:
-                    if pic_width / pic_height > 156 / 220:
-                        w = 156
-                        h = int(156 * pic_height / pic_width)
-                    else:
-                        w = int(220 * pic_width / pic_height)
-                        h = 220
-                else:
-                    if pic_width / pic_height > 328 / 220:
-                        w = 328
-                        h = int(328 * pic_height / pic_width)
-                    else:
-                        w = int(220 * pic_width / pic_height)
-                        h = 220
-                msg = f"{pic_from.title()}: {pic_width}*{pic_height}/{pic_file_size}KB"
-                return [True, pix, msg, w, h]
-        await delete_file_async(pic_path)
-        if poster:
-            return [False, "", "封面图损坏", 156, 220]
-        return [False, "", "缩略图损坏", 328, 220]
+        if not path or not path.is_file():
+            path = fallback
+        if not path:
+            return Preview(None, f"暂无{name}")
+        size_kb = path.stat().st_size // 1024
+        reader = QImageReader(path.as_posix())
+        size = reader.size()
+        if size.isValid() and not size.isEmpty():
+            reader.setScaledSize(size.scaled(156 if poster else 328, 220, Qt.KeepAspectRatio))
+        image = reader.read()
+        if image.isNull():
+            return Preview(None, f"{name}损坏")
+        if not size.isValid() or size.isEmpty():
+            size = image.size()
+        return Preview(image, f"{source.title()}: {size.width()}*{size.height()}/{size_kb}KB")
+    except FileNotFoundError:
+        return Preview(None, f"暂无{name}")
     except Exception:
         signal.show_log_text(traceback.format_exc())
-        return [False, "", "加载失败", 156, 220]
+        return Preview(None, "加载失败")
 
 
 def cut_pic(pic_path: Path):

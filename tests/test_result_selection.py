@@ -3,6 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 from PyQt5.QtCore import QEvent
+from PyQt5.QtGui import QColor, QImage
 from PyQt5.QtWidgets import QApplication, QMainWindow, QTreeWidgetItem
 
 from mdcx.config.manager import manager
@@ -89,3 +90,47 @@ def test_duplicate_display_names_keep_details_and_nfo_bound_to_row(window, monke
     assert window.Ui.widget_nfo.isHidden()
     window.save_nfo_info()
     write.assert_called_once()
+
+
+def test_queued_previews_cannot_overwrite_selection_or_disabled_cover(window, qt_app, tmp_path):
+    image = QImage(260, 360, QImage.Format_RGB32)
+    image.fill(QColor("red"))
+    path = tmp_path / "poster.png"
+    assert image.save(str(path))
+    first = result("OAE-320")
+    first.other.poster_path = path
+    second = result("T38-069")
+    second.other.fanart_path = path
+    window.Ui.checkBox_cover.setChecked(True)
+    window.show_list_name("succ", first)
+    # 后台已完成，故意推迟 Qt 处理已入队的信号，直到用户切换条目。
+    window._preview_future.result(timeout=5)
+    window.show_list_name("succ", second)
+    window._preview_future.result(timeout=5)
+    qt_app.processEvents()
+    assert window.Ui.label_poster.text() == "暂无封面图"
+    assert window.Ui.label_thumb.pixmap() is not None
+    assert window.Ui.label_poster_size.text().count("260*360") == 1
+    window.Ui.treeWidget_number.setCurrentItem(window.item_succ.child(0))
+    assert window.Ui.label_thumb.pixmap() is None
+    assert not window.Ui.label_poster_size.text()
+    window._preview_future.result(timeout=5)
+    window.Ui.checkBox_cover.setChecked(False)
+    qt_app.processEvents()
+    assert window.Ui.label_poster.text() == "封面图"
+    assert not window.Ui.label_poster_size.text()
+    window.Ui.checkBox_cover.setChecked(True)
+    window._preview_future.result(timeout=5)
+    qt_app.processEvents()
+    assert window.Ui.label_poster.pixmap() is not None
+    assert window.Ui.label_thumb.text() == "暂无缩略图"
+    window.set_main_info(None)
+    assert window.Ui.label_poster.pixmap() is None
+
+
+def test_preview_never_removes_an_unreadable_file(tmp_path):
+    path = tmp_path / "incomplete.jpg"
+    path.write_bytes(b"incomplete")
+    preview = main_window.read_preview(path, poster=True, source="test")
+    assert preview.image is None
+    assert path.read_bytes() == b"incomplete"

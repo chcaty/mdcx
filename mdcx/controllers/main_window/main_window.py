@@ -1,3 +1,4 @@
+import asyncio
 import os
 import re
 import shutil
@@ -5,11 +6,12 @@ import threading
 import time
 import traceback
 import webbrowser
+from concurrent.futures import Future
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
 from PyQt5.QtCore import QEvent, QPoint, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QCursor, QHoverEvent, QIcon, QKeySequence
+from PyQt5.QtGui import QCursor, QHoverEvent, QIcon, QKeySequence, QPixmap
 from PyQt5.QtWidgets import (
     QAction,
     QApplication,
@@ -42,10 +44,10 @@ from mdcx.config.resources import resources
 from mdcx.consts import IS_WINDOWS, LOCAL_VERSION
 from mdcx.core.nfo import write_nfo
 from mdcx.core.scraper import again_search, get_remain_list, start_new_scrape
-from mdcx.image import get_pixmap
+from mdcx.image import Preview, read_preview
 from mdcx.models.enums import FileMode
 from mdcx.models.flags import Flags
-from mdcx.models.types import CrawlersResult, FileInfo, OtherInfo, ShowData
+from mdcx.models.types import CrawlersResult, FileInfo, ShowData
 from mdcx.signals import signal_qt
 from mdcx.tools.actress_db import ActressDB
 from mdcx.tools.emby_actor_image import update_emby_actor_photo
@@ -79,8 +81,9 @@ class MyMAinWindow(QMainWindow):
     set_javbus_cookie = pyqtSignal(str)  # 加载javbus cookie文本内容到设置页面
     set_javbus_status = pyqtSignal(str)  # javbus 检查状态更新
     set_label_file_path = pyqtSignal(str)  # 主界面更新路径信息显示
-    set_pic_pixmap = pyqtSignal(list, list)  # 主界面显示封面、缩略图
-    set_pic_text = pyqtSignal(str)  # 主界面显示封面信息
+    set_pic_pixmap = pyqtSignal(int, object, object)  # 预览序号、封面、缩略图
+    _preview_id = 0
+    _preview_future: Future[None] | None = None
     change_to_mainpage = pyqtSignal(str)  # 切换到主界面
     label_result = pyqtSignal(str)
     pushButton_start_cap = pyqtSignal(str)
@@ -106,7 +109,6 @@ class MyMAinWindow(QMainWindow):
         self.localversion = LOCAL_VERSION  # 当前版本号
         self.new_version = "\n🔍 点击检查最新版本"  # 有版本更新时在左下角显示的新版本信息
         self.show_data: ShowData | None = None  # 当前树状图选中文件的数据
-        self.img_path = None  # 当前树状图选中文件的图片地址
         self.m_drag = False  # 允许鼠标拖动的标识
         self.m_DragPosition: QPoint  # 鼠标拖动位置
         self.logs_counts = 0  # 日志次数（每1w次清屏）
@@ -794,7 +796,6 @@ class MyMAinWindow(QMainWindow):
             self.show_data = show_data
             file_info = show_data.file_info
             data = show_data.data
-            other = show_data.other
         else:
             self.show_data = None
             self._editing_data = None
@@ -802,7 +803,6 @@ class MyMAinWindow(QMainWindow):
             self.Ui.treeWidget_number.clearSelection()
             file_info = FileInfo.empty()
             data = CrawlersResult.empty()
-            other = OtherInfo.empty()
         try:
             number = data.number
             self.Ui.label_number.setToolTip(number)
@@ -853,56 +853,51 @@ class MyMAinWindow(QMainWindow):
             self.Ui.label_publish.setToolTip(data.publisher)
             self.Ui.label_poster.setToolTip("点击裁剪图片")
             self.Ui.label_thumb.setToolTip("点击裁剪图片")
-            # 生成img_path，用来裁剪使用
-            img_path = other.fanart_path if other.fanart_path and other.fanart_path.is_file() else other.thumb_path
-            self.img_path = img_path
-            if self.Ui.checkBox_cover.isChecked():  # 主界面显示封面和缩略图
-                poster_path = other.poster_path
-                thumb_path = other.thumb_path
-                fanart_path = other.fanart_path
-                if not (thumb_path and thumb_path.is_file()) and fanart_path and fanart_path.is_file():
-                    thumb_path = fanart_path
-                poster_from = data.poster_from
-                cover_from = data.thumb_from
-                if poster_path and thumb_path:
-                    executor.submit(self._set_pixmap(poster_path, thumb_path, poster_from, cover_from))
+            self._refresh_preview()
         except Exception:
             if not signal_qt.stop:
                 signal_qt.show_traceback_log(traceback.format_exc())
 
-    async def _set_pixmap(
-        self,
-        poster_path: Path,
-        thumb_path: Path,
-        poster_from="",
-        cover_from="",
-    ):
-        poster_pix = [False, "", "暂无封面图", 156, 220]
-        thumb_pix = [False, "", "暂无缩略图", 328, 220]
-        if os.path.exists(poster_path):
-            poster_pix = await get_pixmap(poster_path, poster=True, pic_from=poster_from)
-        if os.path.exists(thumb_path):
-            thumb_pix = await get_pixmap(thumb_path, poster=False, pic_from=cover_from)
+    def _refresh_preview(self):
+        self._preview_id += 1
+        if self._preview_future is not None:
+            self._preview_future.cancel()
+            self._preview_future = None
+        enabled = self.Ui.checkBox_cover.isChecked()
+        self.Ui.label_poster.setText("暂无封面图" if enabled else "封面图")
+        self.Ui.label_thumb.setText("暂无缩略图" if enabled else "缩略图")
+        self.Ui.label_poster.resize(156, 220)
+        self.Ui.label_thumb.resize(328, 220)
+        self.Ui.label_poster_size.clear()
+        self.Ui.label_thumb_size.clear()
+        if not enabled or self.show_data is None:
+            return
+        other = self.show_data.other
+        if other.poster_path or other.thumb_path or other.fanart_path:
+            self._preview_future = executor.submit(self._load_preview(self._preview_id, self.show_data))
 
-        # self.Ui.label_poster_size.setText(poster_pix[2] + '  ' + thumb_pix[2])
-        poster_text = poster_pix[2] if poster_pix[2] != "暂无封面图" else ""
-        thumb_text = thumb_pix[2] if thumb_pix[2] != "暂无缩略图" else ""
-        self.set_pic_text.emit((poster_text + " " + thumb_text).strip())
-        self.set_pic_pixmap.emit(poster_pix, thumb_pix)
+    async def _load_preview(self, request_id: int, result: ShowData):
+        other, data = result.other, result.data
+        poster = await asyncio.to_thread(read_preview, other.poster_path, poster=True, source=data.poster_from)
+        thumb = await asyncio.to_thread(
+            read_preview, other.thumb_path, poster=False, source=data.thumb_from, fallback=other.fanart_path
+        )
+        self.set_pic_pixmap.emit(request_id, poster, thumb)
 
-    def resize_label_and_setpixmap(self, poster_pix, thumb_pix):
-        self.Ui.label_poster.resize(poster_pix[3], poster_pix[4])
-        self.Ui.label_thumb.resize(thumb_pix[3], thumb_pix[4])
-
-        if poster_pix[0]:
-            self.Ui.label_poster.setPixmap(poster_pix[1])
-        else:
-            self.Ui.label_poster.setText(poster_pix[2])
-
-        if thumb_pix[0]:
-            self.Ui.label_thumb.setPixmap(thumb_pix[1])
-        else:
-            self.Ui.label_thumb.setText(thumb_pix[2])
+    def resize_label_and_setpixmap(self, request_id: int, poster: Preview, thumb: Preview):
+        # 信号可能在切换条目之前已入队，必须在主线程应用时再次核对。
+        if request_id != self._preview_id:
+            return
+        descriptions = []
+        for label, preview in ((self.Ui.label_poster, poster), (self.Ui.label_thumb, thumb)):
+            if preview.image is not None:
+                pixmap = QPixmap.fromImage(preview.image)
+                label.resize(pixmap.size())
+                label.setPixmap(pixmap)
+                descriptions.append(preview.text)
+            else:
+                label.setText(preview.text)
+        self.Ui.label_poster_size.setText(" ".join(descriptions))
 
     # endregion
 
@@ -1103,21 +1098,16 @@ class MyMAinWindow(QMainWindow):
         """
         主界面点图片
         """
-        file_info = None if self.show_data is None else self.show_data.file_info
-        self.cutwindow.showimage(self.img_path, file_info)
+        if self.show_data is None:
+            return
+        other = self.show_data.other
+        path = other.fanart_path if other.fanart_path and other.fanart_path.is_file() else other.thumb_path
+        self.cutwindow.showimage(path, self.show_data.file_info)
         self.cutwindow.show()
 
     # 主界面-开关封面显示
     def checkBox_cover_clicked(self):
-        if not self.Ui.checkBox_cover.isChecked():
-            self.Ui.label_poster.setText("封面图")
-            self.Ui.label_thumb.setText("缩略图")
-            self.Ui.label_poster.resize(156, 220)
-            self.Ui.label_thumb.resize(328, 220)
-            self.Ui.label_poster_size.setText("")
-            self.Ui.label_thumb_size.setText("")
-        else:
-            self.set_main_info(self.show_data)
+        self._refresh_preview()
 
     # region 主界面编辑nfo
     def _show_nfo_info(self):
