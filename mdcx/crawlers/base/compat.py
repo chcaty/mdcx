@@ -44,13 +44,21 @@ class LegacyCrawler:
         ctx = Context(input=input)
         ctx.debug(f"{input=}")
 
+        errors = LogBuffer.error().buffer
+        start = len(errors)
         try:
             data = await self._run(ctx)
-            ctx.debug_info.execution_time = time.time() - start_time
             return CrawlerResponse(data=data, debug_info=ctx.debug_info)
-        except Exception:
+        except Exception as exc:
             ctx.debug(traceback.format_exc())
+            ctx.debug_info.error = CralwerException("\n".join(errors[start:])) if errors[start:] else exc
             return CrawlerResponse(debug_info=ctx.debug_info)
+        finally:
+            ctx.debug_info.execution_time = time.time() - start_time
+            # 旧爬虫直接写任务错误缓冲区。当前站点的错误交给调度层，避免污染后续站点。
+            if errors[start:]:
+                ctx.debug_info.logs.extend(errors[start:])
+                del errors[start:]
 
     async def _run(self, ctx: Context) -> CrawlerResult:
         if ctx.input.language == Language.UNDEFINED:
@@ -78,10 +86,6 @@ class LegacyCrawler:
         if info := LogBuffer.info().buffer:
             ctx.debug("v1 crawler info log:")
             ctx.debug_info.logs.extend(info)
-        if error := LogBuffer.error().buffer:
-            ctx.debug("v1 crawler error log:")
-            ctx.debug_info.logs.extend(error)
-
         res = list(r.values())[0]
         # 只有 iqqtv_new 和 javlibrary_new 会返回多种语言的数据, 其他所有来源只可能
         # 1. 返回单一语言的数据, 即 {site: {language: data}}

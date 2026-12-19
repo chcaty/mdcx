@@ -113,10 +113,12 @@ class GenericBaseCrawler[T: Context = Context](ABC):
         return await self.post_process(ctx, data)
 
     async def _search(self, ctx: T, search_urls: list[str]) -> list[str] | None:
+        failures = []
         for search_url in search_urls:
             html, error = await self._fetch_search(ctx, search_url)
             if html is None:
                 ctx.debug(f"搜索页请求失败: {error=}")
+                failures.append(error or "请求失败")
                 continue
             ctx.debug(f"搜索页请求成功: {search_url=}")
             selector = Selector(text=html)
@@ -124,19 +126,32 @@ class GenericBaseCrawler[T: Context = Context](ABC):
             if detail_urls:
                 ctx.debug(f"详情页 URL: {detail_urls}")
                 return detail_urls if isinstance(detail_urls, list) else [detail_urls]
+        if failures:
+            reason = (
+                "搜索页请求失败" if len(failures) == len(search_urls) else "部分搜索页请求失败，其余页面未匹配到番号"
+            )
+            raise CralwerException(f"{reason}: " + "；".join(dict.fromkeys(failures)))
+        raise CralwerException("搜索页未匹配到番号")
 
     async def _detail(self, ctx: T, detail_urls: list[str]) -> CrawlerData | None:
+        failures = []
         for detail_url in detail_urls:
             html, error = await self._fetch_detail(ctx, detail_url)
             if html is None:
                 ctx.debug(f"详情页请求失败: {error=}")
+                failures.append(error or "请求失败")
                 continue
             ctx.debug(f"详情页请求成功: {detail_url=}")
             selector = Selector(text=html)
             scraped_data = await self._parse_detail_page(ctx, selector, detail_url)
-            if scraped_data and not scraped_data.external_id:
+            if not scraped_data:
+                failures.append("未解析到详情数据")
+                continue
+            if not scraped_data.external_id:
                 scraped_data.external_id = detail_url
             return scraped_data
+        if failures:
+            raise CralwerException("详情页获取失败: " + "；".join(dict.fromkeys(failures)))
 
     @abstractmethod
     async def _generate_search_url(self, ctx: T) -> list[str] | str | None:

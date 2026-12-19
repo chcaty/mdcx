@@ -11,6 +11,7 @@ from ..gen.field_enums import CrawlerResultFields
 from ..manual import ManualConfig
 from ..models.enums import FileMode
 from ..models.flags import Flags
+from ..models.log_buffer import LogBuffer
 from ..models.types import CrawlerInput, CrawlerResponse, CrawlerResult, CrawlersResult, CrawlTask
 from ..number import is_uncensored
 from ..utils.dataclass import update
@@ -32,6 +33,14 @@ def sprint_source(website: Website, language: Language) -> str:
     if language == Language.UNDEFINED:
         return f"{website.value}"
     return f"{website.value} ({language.value})"
+
+
+def _failure_reason(exc: Exception) -> str:
+    if isinstance(exc, TimeoutError):
+        return "请求超时"
+    if isinstance(exc, PatchrightError) and "BrowserType.launch: Executable doesn't exist" in exc.message:
+        return "找不到 Chrome 浏览器, 请安装或关闭对应网站的 use_browser 选项"
+    return str(exc) or type(exc).__name__
 
 
 def _deal_res(res: CrawlersResult) -> CrawlersResult:
@@ -139,7 +148,7 @@ class FileScraper:
         采用按需请求策略：仅请求必要的网站，失败时才请求下一优先级网站
         """
         all_res: dict[tuple[Website, Language], CrawlerResult] = {}
-        failed: set[tuple[Website, Language]] = set()  # 记录失败的网站
+        failed: dict[tuple[Website, Language], str] = {}
         reduced = CrawlersResult.empty()
         req_info: list[str] = []  # 请求信息列表
 
@@ -185,26 +194,16 @@ class FileScraper:
                         if web_data.data is None:
                             if e := web_data.debug_info.error:
                                 raise e
-                            raise ValueError(f"{site} 返回了空数据")
+                            raise ValueError("返回了空数据")
                         site_data = web_data.data
                         # 处理并保存结果
                         all_res[key] = web_data.data
                         # 多语言网站, 如果 undefined 尚不存在, 也使用当前语言数据
                         if site in MULTI_LANGUAGE_WEBSITES and (site, Language.UNDEFINED) not in all_res:
                             all_res[(site, Language.UNDEFINED)] = web_data.data
-                    except PatchrightError as e:
-                        if "BrowserType.launch: Executable doesn't exist" in e.message:
-                            e = "找不到 Chrome 浏览器, 请安装或关闭对应网站的 use_browser 选项"
-                        reduced.field_log += f"\n    🔴 {site:<15} (失败: {str(e)})"
-                        failed.add(key)
-                        continue
-                    except TimeoutError:
-                        reduced.field_log += f"\n    🔴 {site:<15} (请求超时)"
-                        failed.add(key)
-                        continue
                     except Exception as e:
-                        reduced.field_log += f"\n    🔴 {site:<15} (失败: {str(e)})"
-                        failed.add(key)
+                        failed[key] = _failure_reason(e)
+                        reduced.field_log += f"\n    🔴 {site:<15} (失败: {failed[key]})"
                         continue
 
                 # 检查字段数据
@@ -232,7 +231,13 @@ class FileScraper:
                 reduced.field_log += "\n    🔴 所有来源均无数据"
 
         # 所有来源均失败
-        if len(all_res) == 0:
+        if not any(reduced.field_sources.values()):
+            reasons = [f"{sprint_source(*key)}: {reason}" for key, reason in failed.items()]
+            for site in dict.fromkeys(site for site, _ in all_res):
+                reasons.append(f"{site.value}: 未取得任何所需字段")
+            summary = "\n".join(reasons) or "当前影片类别和字段优先级没有共同的可用网站"
+            LogBuffer.error().write(f"{task_input.number} 所有来源均无数据\n{summary}")
+            LogBuffer.log().write(reduced.field_log)
             return None
 
         # 需尽力收集的字段
@@ -274,9 +279,15 @@ class FileScraper:
 
         task_input.language = title_language
         task_input.org_language = org_language
-        web_data = await self._call_crawler(task_input, website)
+        try:
+            web_data = await self._call_crawler(task_input, website)
+        except Exception as exc:
+            LogBuffer.error().write(f"{website.value}: {_failure_reason(exc)}")
+            return None
         web_data_json = web_data.data
         if web_data_json is None:
+            error = web_data.debug_info.error
+            LogBuffer.error().write(f"{website.value}: {_failure_reason(error) if error else '返回了空数据'}")
             return None
 
         res = update(CrawlersResult.empty(), web_data_json)
