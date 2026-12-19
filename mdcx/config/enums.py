@@ -505,6 +505,7 @@ class Website(Enum):
     IQQTV = "iqqtv"
     JAV321 = "jav321"
     JAVBUS = "javbus"
+    JAVCODEWIKI = "javcodewiki"
     JAVDAY = "javday"
     JAVDB = "javdb"
     JAVLIBRARY = "javlibrary"

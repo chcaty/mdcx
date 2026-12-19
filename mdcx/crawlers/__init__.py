@@ -42,6 +42,7 @@ from . import (
 from .base import get_crawler, register_crawler
 from .base.compat import get_v1_crawler, register_v1_crawler
 from .dmm_new import DmmCrawler
+from .javcodewiki import JavCodeWikiCrawler
 from .javdb_new import JavdbCrawler
 
 CRAWLER_FUNCS: list[tuple[Website, Callable]] = [
@@ -85,6 +86,7 @@ CRAWLER_FUNCS: list[tuple[Website, Callable]] = [
 
 
 register_crawler(DmmCrawler)
+register_crawler(JavCodeWikiCrawler)
 register_crawler(JavdbCrawler)
 for site, func in CRAWLER_FUNCS:
     register_v1_crawler(site, func)

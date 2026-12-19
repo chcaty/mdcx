@@ -38,13 +38,14 @@ def test_javboss_style_defaults_prefer_javbus():
     assert config.website_single == Website.JAVBUS
     for field in (
         CrawlerResultFields.TITLE,
-        CrawlerResultFields.ACTORS,
-        CrawlerResultFields.ALL_ACTORS,
         CrawlerResultFields.TAGS,
         CrawlerResultFields.THUMB,
         CrawlerResultFields.POSTER,
     ):
         assert config.get_field_config(field).site_prority[0] == Website.JAVBUS
+
+    for field in (CrawlerResultFields.ACTORS, CrawlerResultFields.ALL_ACTORS):
+        assert config.get_field_config(field).site_prority[:3] == [Website.JAVDB, Website.JAVCODEWIKI, Website.JAVBUS]
 
 
 def test_broken_crawlers_are_not_in_legacy_defaults():

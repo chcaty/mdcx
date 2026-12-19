@@ -34,7 +34,8 @@ async def test_auto_scrape_keeps_failure_reasons_only_when_needed(fallback):
         client = Mock(get_text=AsyncMock(return_value=(None, "HTTP 503")))
         return JavdbCrawler(client)
 
-    scraper = FileScraper(Config(), Mock(get=get))
+    sites = {Website.JAVBUS, Website.OFFICIAL, Website.DMM, Website.JAVDB}
+    scraper = FileScraper(Config(website_youma=sites), Mock(get=get))
     task = CrawlTask.empty()
     task.number = "OAE-320"
     LogBuffer.clear_task()

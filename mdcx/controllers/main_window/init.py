@@ -105,6 +105,9 @@ def Init_Ui(self: "MyMAinWindow"):
     self.Ui.pushButton_scraper_failed_list.hide()
     self.Ui.pushButton_save_failed_list.hide()
     self.Ui.comboBox_custom_website.addItems(ManualConfig.SUPPORTED_WEBSITES)
+    for site in ("javcodewiki",):
+        if self.Ui.comboBox_website_all.findText(site) < 0:
+            self.Ui.comboBox_website_all.addItem(site)
     # self.Ui.textBrowser_log_main.document().setMaximumBlockCount(100000)     # 限制日志页最大行数rowCount
     # self.Ui.textBrowser_log_main_2.document().setMaximumBlockCount(30000)     # 限制日志页最大行数rowCount
     self.Ui.textBrowser_log_main.viewport().installEventFilter(self)  # 注册事件用于识别点击控件时隐藏失败列表面板

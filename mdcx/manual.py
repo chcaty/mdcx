@@ -488,6 +488,7 @@ class ManualConfig:
         "iqq": Website.IQQTV,
         "jav321": Website.JAV321,
         "javbus": Website.JAVBUS,
+        "javcodewiki.com": Website.JAVCODEWIKI,
         "javdb": Website.JAVDB,
         "javlibrary": Website.JAVLIBRARY,
         "mdtv": Website.MDTV,

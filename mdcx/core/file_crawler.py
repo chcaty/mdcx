@@ -291,13 +291,13 @@ class FileScraper:
             return None
 
         res = update(CrawlersResult.empty(), web_data_json)
-        if not res.title:
-            return res
         if res.thumb:
             res.thumb_list = [(website, res.thumb)]
 
         # 加入来源信息
-        res.field_sources = dict.fromkeys(CrawlerResultFields, website.value)
+        res.field_sources = {
+            field: website.value if getattr(res, field.value, None) else "" for field in CrawlerResultFields
+        }
 
         # external_id
         res.external_ids[website] = web_data_json.external_id

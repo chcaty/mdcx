@@ -87,8 +87,13 @@ class GenericBaseCrawler[T: Context = Context](ABC):
         finally:
             ctx.debug_info.execution_time = time.time() - start_time
 
+    def _direct_url(self, ctx: T) -> str | None:
+        """能从番号直接构造详情页的站点可跳过搜索。"""
+        return None
+
     async def _run(self, ctx: T):
-        if not ctx.input.appoint_url:
+        direct_url = ctx.input.appoint_url or self._direct_url(ctx)
+        if not direct_url:
             search_urls = await self._generate_search_url(ctx)
             if not search_urls:
                 raise CralwerException("生成搜索页 URL 失败")
@@ -101,8 +106,8 @@ class GenericBaseCrawler[T: Context = Context](ABC):
             if not detail_urls:
                 raise CralwerException("搜索失败")
         else:
-            detail_urls = [ctx.input.appoint_url]
-            ctx.debug(f"使用指定详情页 URL: {ctx.input.appoint_url}")
+            detail_urls = [direct_url]
+            ctx.debug(f"直接访问详情页 URL: {direct_url}")
 
         ctx.debug_info.detail_urls = detail_urls
         data = await self._detail(ctx, detail_urls)
@@ -153,14 +158,12 @@ class GenericBaseCrawler[T: Context = Context](ABC):
         if failures:
             raise CralwerException("详情页获取失败: " + "；".join(dict.fromkeys(failures)))
 
-    @abstractmethod
     async def _generate_search_url(self, ctx: T) -> list[str] | str | None:
         """
-        生成搜索 URL. 如果重写 `_run` 则无须实现此方法.
+        生成搜索 URL. 只使用详情页的站点无须实现此方法.
         """
         raise NotImplementedError
 
-    @abstractmethod
     async def _parse_search_page(self, ctx: T, html: Selector, search_url: str) -> list[str] | str | None:
         """
         解析搜索结果页, 获取详情页 URL. 如果重写 `_search` 则无须实现此方法.
