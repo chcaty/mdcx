@@ -37,6 +37,7 @@ from ..utils import executor, get_current_time, get_real_time, get_used_time, sp
 from ..utils.dataclass import update
 from ..utils.file import copy_file_async, move_file_async
 from ..utils.path import is_descendant
+from .actor_thumbs import ActorThumbs
 from .file import creat_folder, deal_old_files, get_file_info_v2, get_output_name, move_movie
 from .file_crawler import FileScraper
 from .image import add_mark
@@ -69,6 +70,7 @@ class StopScrape(Exception): ...
 class Scraper:
     def __init__(self, crawler_provider: "CrawlerProviderProtocol"):
         self.crawler_provider = crawler_provider
+        self.actor_thumbs = ActorThumbs()
 
     async def run(self, file_mode: FileMode, movie_list: list[Path] | None) -> None:
         try:
@@ -726,7 +728,7 @@ class Scraper:
             await copy_trailer_to_theme_videos(folder_new_path, naming_rule)
 
         # 生成nfo文件
-        if not await write_nfo(file_info, res, nfo_new_path, folder_new_path, update_nfo):
+        if not await write_nfo(file_info, res, nfo_new_path, folder_new_path, update_nfo, self.actor_thumbs):
             return None, None
 
         # 移动字幕、种子、bif、trailer、其他文件

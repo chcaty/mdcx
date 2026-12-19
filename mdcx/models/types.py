@@ -362,6 +362,8 @@ class CrawlersResult(BaseCrawlerResult):
     # 除 letters 不确定外, 其它字段是只读的, 所以后续流程可以直接从 FileInfo 获取
     letters: str  # 番号字母部分, 理论上 get_file_info 函数会返回这个字段
 
+    actor_thumbs: dict[str, str] = field(default_factory=dict)
+
     @classmethod
     def empty(cls) -> "CrawlersResult":
         """

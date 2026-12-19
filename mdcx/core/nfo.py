@@ -8,7 +8,16 @@ import aiofiles
 import aiofiles.os
 from lxml import etree
 
-from ..config.enums import DownloadableFile, KeepableFile, Language, NfoInclude, OutlineShow, ReadMode, Website
+from ..config.enums import (
+    DownloadableFile,
+    EmbyAction,
+    KeepableFile,
+    Language,
+    NfoInclude,
+    OutlineShow,
+    ReadMode,
+    Website,
+)
 from ..config.manager import manager
 from ..gen.field_enums import CrawlerResultFields
 from ..manual import ManualConfig
@@ -20,10 +29,18 @@ from ..utils import get_used_time
 from ..utils.file import delete_file_async
 from ..utils.language import is_japanese
 from ..utils.xml import escape_cdata, escape_xml_text, is_valid_xml_element_name
+from .actor_thumbs import ActorThumbs
 from .utils import render_name_template
 
 
-async def write_nfo(file_info: FileInfo, data: CrawlersResult, nfo_file: Path, output_dir: Path, update=False) -> bool:
+async def write_nfo(
+    file_info: FileInfo,
+    data: CrawlersResult,
+    nfo_file: Path,
+    output_dir: Path,
+    update=False,
+    portraits: ActorThumbs | None = None,
+) -> bool:
     start_time = time.time()
     download_files = manager.config.download_files
     keep_files = manager.config.keep_files
@@ -191,10 +208,20 @@ async def write_nfo(file_info: FileInfo, data: CrawlersResult, nfo_file: Path, o
         if NfoInclude.ACTOR in nfo_include_new:
             if not actors:
                 actors = [manager.config.actor_no_name]
+            thumbs = data.actor_thumbs.copy()
+            if EmbyAction.ACTOR_PHOTO_NET in manager.config.emby_on and manager.config.main_mode != 4:
+                missing = [name for name in actors if name not in thumbs]
+                if missing:
+                    try:
+                        thumbs.update(await (portraits or ActorThumbs()).resolve(missing))
+                    except Exception as exc:
+                        LogBuffer.log().write(f"\n 头像获取失败，继续写入演员信息 ({type(exc).__name__})")
             for name in actors:
                 print("  <actor>", file=code)
                 print("    <name>" + rep(name) + "</name>", file=code)
                 print("    <type>Actor</type>", file=code)
+                if thumbs.get(name):
+                    print("    <thumb>" + rep(thumbs[name]) + "</thumb>", file=code)
                 print("  </actor>", file=code)
 
         # 输出导演
@@ -354,6 +381,11 @@ async def get_nfo_data(file_path: Path, movie_number: str) -> tuple[CrawlersResu
         for key, value in ManualConfig.SPECIAL_WORD.items():
             originaltitle_amazon = originaltitle_amazon.replace(value, key)
     actor = ",".join(xml_nfo.xpath("//actor/name/text()"))
+    for node in xml_nfo.xpath("//actor[name and thumb]"):
+        name = node.xpath("normalize-space(name)")
+        thumb = node.xpath("normalize-space(thumb)")
+        if name and thumb:
+            json_data.actor_thumbs[name] = thumb
     originalplot = "".join(xml_nfo.xpath("//originalplot/text()"))
     outline = ""
     temp_outline = re.findall(r"<plot>(.+)</plot>", content)
