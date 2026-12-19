@@ -303,6 +303,7 @@ class Config(BaseModel):
             Website.IQQTV,
             Website.AVSEX,
             Website.AVWHO,
+            Website.VOICEAVI,
             Website.DMM,
             Website.FALENO,
             Website.FANTASTICA,
@@ -400,6 +401,7 @@ class Config(BaseModel):
             CrawlerResultFields.OUTLINE: FieldConfig(
                 site_prority=[
                     Website.AVWHO,
+                    Website.VOICEAVI,
                     Website.DMM,
                     Website.OFFICIAL,
                     Website.JAVBUS,
@@ -411,6 +413,7 @@ class Config(BaseModel):
             CrawlerResultFields.ORIGINALPLOT: FieldConfig(
                 site_prority=[
                     Website.AVWHO,
+                    Website.VOICEAVI,
                     Website.DMM,
                     Website.OFFICIAL,
                     Website.JAVBUS,
@@ -907,7 +910,7 @@ class Config(BaseModel):
         if not fields or "website_youma" not in data:
             return
         sites = set(Config.parse_sites(data["website_youma"]))
-        additions = {Website.JAVCODEWIKI, Website.AVWHO} - sites
+        additions = {Website.JAVCODEWIKI, Website.AVWHO, Website.VOICEAVI} - sites
         if not additions:
             return
         defaults = Config()
@@ -930,9 +933,9 @@ class Config(BaseModel):
             if not additions.intersection(default.site_prority):
                 continue
             previous = previous_priorities.get(key, old)
-            if Website.JAVCODEWIKI in sites and Website.JAVCODEWIKI in default.site_prority:
-                previous = [site for site in default.site_prority if site != Website.AVWHO]
-            if priorities.get(key) != previous:
+            recent = [site for site in default.site_prority if site not in additions]
+            legacy = additions.intersection({Website.JAVCODEWIKI, Website.AVWHO})
+            if priorities.get(key) != recent and not (legacy and priorities.get(key) == previous):
                 continue
             if isinstance(fields[key], FieldConfig):
                 fields[key].site_prority = default.site_prority

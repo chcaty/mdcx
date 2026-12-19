@@ -520,6 +520,7 @@ class Website(Enum):
     MYWIFE = "mywife"
     PRESTIGE = "prestige"
     THEPORNDB = "theporndb"
+    VOICEAVI = "voiceavi"
     XCITY = "xcity"
 
     DAHLIA = "dahlia"

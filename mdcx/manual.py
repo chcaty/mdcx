@@ -481,6 +481,7 @@ class ManualConfig:
         "avsex": Website.AVSEX,
         "avsox": Website.AVSOX,
         "avwho.com": Website.AVWHO,
+        "voice-avi.com": Website.VOICEAVI,
         "dmm.co": Website.DMM,
         "fc2.com": Website.FC2,
         "fc2club": Website.FC2CLUB,
