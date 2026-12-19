@@ -153,7 +153,7 @@ async def test_parallel_portraits_and_agencies(client, tmp_path):
     assert client.get_text.await_count == 2
     assert client.get_json.await_count == 1
     assert LogBuffer.log().get().count("portrait downloaded") == 3
-    assert all(id(task) not in LogBuffer.all_buffers for task in children)
+    assert all(task not in LogBuffer.all_buffers for task in children)
 
 
 @pytest.mark.asyncio

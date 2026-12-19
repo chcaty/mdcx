@@ -2,44 +2,27 @@ import asyncio
 import threading
 from collections.abc import Awaitable, Callable
 from warnings import deprecated
+from weakref import WeakKeyDictionary
 
 
 class LogBuffer:
-    all_buffers = {}
-    global_buffer = None
+    # 任务结束后即使调用方未显式清理，也不会因为 id 复用而串到下一个任务。
+    all_buffers: WeakKeyDictionary[asyncio.Task | threading.Thread, dict[str, "LogBuffer"]] = WeakKeyDictionary()
 
     @staticmethod
-    def _global_buffer() -> "LogBuffer":
-        if LogBuffer.global_buffer is None:
-            LogBuffer.global_buffer = LogBuffer()
-        return LogBuffer.global_buffer
-
-    @staticmethod
-    def _get_task_id() -> int | None:
-        """获取当前协程的 Task ID，如果在协程环境下运行则返回 Task ID，否则返回线程 ID"""
+    def _owner() -> asyncio.Task | threading.Thread:
         try:
-            # 尝试获取当前协程
             task = asyncio.current_task()
-            if task is not None:
-                # 使用 Task 对象的 id 作为唯一标识符
-                return id(task)
         except RuntimeError:
-            # 如果不在协程环境中，会抛出 RuntimeError
-            pass
-
-        # 如果不是协程或获取失败，则回退到使用线程 ID
-        return threading.current_thread().ident
+            task = None
+        return task if task is not None else threading.current_thread()
 
     @staticmethod
     def _get_buffer(category: str) -> "LogBuffer":
-        task_id = LogBuffer._get_task_id()
-        if task_id is None:
-            return LogBuffer._global_buffer()
-        if task_id not in LogBuffer.all_buffers:
-            LogBuffer.all_buffers[task_id] = {}
-        if category not in LogBuffer.all_buffers[task_id]:
-            LogBuffer.all_buffers[task_id][category] = LogBuffer()
-        return LogBuffer.all_buffers[task_id][category]
+        buffers = LogBuffer.all_buffers.setdefault(LogBuffer._owner(), {})
+        if category not in buffers:
+            buffers[category] = LogBuffer()
+        return buffers[category]
 
     @staticmethod
     def child[**P, T](func: Callable[P, Awaitable[T]], *args: P.args, **kwargs: P.kwargs):
@@ -59,9 +42,7 @@ class LogBuffer:
     @staticmethod
     def clear_task():
         """清除当前任务（线程或协程）的日志缓冲区"""
-        task_id = LogBuffer._get_task_id()
-        if task_id is not None:
-            LogBuffer.all_buffers.pop(task_id, None)
+        LogBuffer.all_buffers.pop(LogBuffer._owner(), None)
 
     @staticmethod
     def clear_thread():
