@@ -1,3 +1,4 @@
+import asyncio
 from unittest.mock import Mock
 
 import pytest
@@ -80,3 +81,45 @@ async def test_relative_link_checked_in_containing_folder(tmp_path, monkeypatch)
     monkeypatch.setattr(cls, "exists", lambda current: current != path)
     assert await scanner.collect([], [".mp4"], tmp_path) == []
     remove.assert_called_once_with(path)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_history_merge_and_separate_checkpoints(tmp_path):
+    config = Config(no_escape=[NoEscape.RECORD_SUCCESS_FILE], switch_on=[Switch.REMAIN_TASK])
+
+    def create(name):
+        flags = _Flags(can_save_remain=True, remain_list=[tmp_path / f"{name}.mp4"])
+        history = ScrapeHistory(config, flags, Mock(), tmp_path, tmp_path / "remaining" / f"{name}.txt")
+        history.load()
+        return history
+
+    a, b = create("a"), create("b")
+    first, second = tmp_path / "OAE-320.mp4", tmp_path / "T38-069.mp4"
+    await asyncio.gather(a.record(first, first), b.record(second, second))
+    await asyncio.gather(a.record(), b.record())
+    assert a.flags.success_list == {first}
+    assert b.flags.success_list == {second}
+    assert create("next").flags.success_list == {first, second}
+    await asyncio.gather(asyncio.to_thread(a.save_remaining), asyncio.to_thread(b.save_remaining))
+    assert a.checkpoint.read_text("utf8").strip() == str(tmp_path / "a.mp4")
+    assert b.checkpoint.read_text("utf8").strip() == str(tmp_path / "b.mp4")
+    a.flags.remain_list.clear()
+    a.flags.can_save_remain = True
+    a.save_remaining()
+    assert not a.checkpoint.read_text("utf8")
+    assert b.checkpoint.read_text("utf8").strip() == str(tmp_path / "b.mp4")
+
+
+@pytest.mark.asyncio
+async def test_flush_does_not_restore_manually_cleared_snapshot(tmp_path):
+    config = Config(no_escape=[NoEscape.RECORD_SUCCESS_FILE])
+    first, second = tmp_path / "old.mp4", tmp_path / "new.mp4"
+    history = ScrapeHistory(config, _Flags(), Mock(), tmp_path)
+    editor = ScrapeHistory(config, _Flags(), Mock(), tmp_path)
+    editor.replace({first})
+    history.load()
+    editor.replace(set())
+    await history.record(second, second)
+    await history.record()
+    editor.load()
+    assert editor.flags.success_list == {second}

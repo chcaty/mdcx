@@ -32,6 +32,7 @@ from mdcx.base.file import (
     save_remain_list,
     save_success_list,
 )
+from mdcx.base.history import current_history
 from mdcx.base.image import add_del_extrafanart_copy
 from mdcx.base.video import add_del_extras, add_del_theme_videos
 from mdcx.base.web import check_theporndb_api_token, check_version, get_avsox_domain, ping_host
@@ -1125,9 +1126,8 @@ class MyMAinWindow(QMainWindow):
         box.setDefaultButton(QMessageBox.No)
         reply = box.exec()
         if reply == QMessageBox.Yes:
-            with open(resources.u("success.txt"), "w", encoding="utf-8", errors="ignore") as f:
-                f.write(self.Ui.textBrowser_show_success_list.toPlainText().replace("暂无成功刮削的文件", "").strip())
-            get_success_list()
+            lines = self.Ui.textBrowser_show_success_list.toPlainText().splitlines()
+            current_history().replace({p for line in lines if line.strip() and (p := Path(line.strip())).suffix})
             self.Ui.widget_show_success.hide()
 
     def pushButton_success_list_clear_clicked(self):
@@ -1138,11 +1138,11 @@ class MyMAinWindow(QMainWindow):
         box.setDefaultButton(QMessageBox.No)
         reply = box.exec()
         if reply == QMessageBox.Yes:
-            Flags.success_list.clear()
-            executor.run(save_success_list())
+            current_history().replace(set())
             self.Ui.widget_show_success.hide()
 
     def pushButton_view_success_file_clicked(self):
+        get_success_list()
         self.Ui.widget_show_success.show()
         info = "暂无成功刮削的文件"
         if len(Flags.success_list):
