@@ -445,6 +445,7 @@ class OtherInfo:
     poster_big: bool
     poster_size: tuple[int, int]
     thumb_size: tuple[int, int]
+    missing: list[str] = field(default_factory=list)
 
     @classmethod
     def empty(cls) -> "OtherInfo":

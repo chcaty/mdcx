@@ -72,6 +72,27 @@ def _nfo_actors(data: CrawlersResult) -> list[str]:
     return actors or [manager.config.actor_no_name]
 
 
+def missing_nfo_fields(data: CrawlersResult, photos: dict[str, str]) -> list[str]:
+    config = manager.config
+    fields = config.nfo_include_new
+    missing = []
+    if (
+        (NfoInclude.PLOT_ in fields or NfoInclude.OUTLINE in fields)
+        and not data.outline.strip()
+        and config.get_field_config(CrawlerResultFields.OUTLINE).site_prority
+    ):
+        missing.append("简介")
+    if (
+        NfoInclude.ACTOR in fields
+        and config.nfo_actor_local
+        and (EmbyAction.ACTOR_PHOTO_NET in config.emby_on or EmbyAction.ACTOR_PHOTO_LOCAL in config.emby_on)
+    ):
+        names = {name for name in _nfo_actors(data) if name and name != config.actor_no_name}
+        if names.difference(photos):
+            missing.append(f"头像 {len(names.intersection(photos))}/{len(names)}")
+    return missing
+
+
 async def prepare_actor_thumbs(
     data: CrawlersResult, output_dir: Path, portraits: ActorThumbs | None, source_dir: Path | None = None
 ) -> dict[str, str]:

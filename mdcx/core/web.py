@@ -10,6 +10,7 @@ import urllib.parse
 from asyncio import to_thread
 from collections.abc import AsyncIterator
 from pathlib import Path
+from uuid import uuid4
 
 import aiofiles
 import aiofiles.os
@@ -31,7 +32,7 @@ from ..models.log_buffer import LogBuffer
 from ..models.types import CrawlersResult, OtherInfo
 from ..signals import signal
 from ..utils import convert_half, get_used_time, split_path
-from ..utils.file import check_pic_async, copy_file_async, delete_file_async, move_file_async
+from ..utils.file import check_pic_async, copy_file_async, delete_file_async, move_file_async, valid_picture
 from .image import cut_thumb_to_poster
 
 
@@ -534,6 +535,12 @@ async def thumb_download(
     fallback: AsyncIterator[tuple[str, str]] | None = None,
 ) -> bool:
     start_time = time.time()
+    if (
+        other.thumb_path
+        and DownloadableFile.THUMB in manager.config.download_files
+        and not await valid_picture(other.thumb_path)
+    ):
+        other.thumb_path = None
     poster_path = other.poster_path
     thumb_path = other.thumb_path
     fanart_path = other.fanart_path
@@ -644,6 +651,12 @@ async def poster_download(
     poster_final_path: Path,
 ) -> bool:
     start_time = time.time()
+    if (
+        other.poster_path
+        and DownloadableFile.POSTER in manager.config.download_files
+        and not await valid_picture(other.poster_path)
+    ):
+        other.poster_path = None
     download_files = manager.config.download_files
     keep_files = manager.config.keep_files
     poster_path = other.poster_path
@@ -799,6 +812,12 @@ async def fanart_download(
     复制thumb为fanart
     """
     start_time = time.time()
+    if (
+        other.fanart_path
+        and DownloadableFile.FANART in manager.config.download_files
+        and not await valid_picture(other.fanart_path)
+    ):
+        other.fanart_path = None
     thumb_path = other.thumb_path
     fanart_path = other.fanart_path
     download_files = manager.config.download_files
@@ -867,11 +886,43 @@ async def fanart_download(
                 return False
 
 
+async def verify_main_images(other: OtherInfo, thumb: Path, poster: Path, fanart: Path) -> bool:
+    """复制、裁剪和加水印后，以最终落盘图片为准。"""
+    downloads = manager.config.download_files
+    for kind, path in (
+        (DownloadableFile.THUMB, thumb),
+        (DownloadableFile.POSTER, poster),
+        (DownloadableFile.FANART, fanart),
+    ):
+        if kind in downloads and not await valid_picture(path):
+            other.missing.append(kind.value)
+            message = f"{kind.value} 文件缺失或无法解码"
+            LogBuffer.log().write(f"\n 🟠 {message}")
+            if DownloadableFile.IGNORE_PIC_FAIL not in downloads:
+                LogBuffer.error().write(message)
+                return False
+    return True
+
+
+async def _ensure_still(url: str, folder: Path, index: int, keep: bool) -> bool:
+    path = folder / f"fanart{index}.jpg"
+    if keep and await valid_picture(path):
+        return True
+    # 下载和解码完成后再原子替换。网络失败或任务取消时保留旧图。
+    pending = folder / f".{uuid4().hex}.jpg"
+    try:
+        if not await download_extrafanart_task((url, pending, folder, path.name)):
+            return False
+        await aiofiles.os.replace(pending, path)
+        return True
+    finally:
+        await asyncio.to_thread(pending.unlink, missing_ok=True)
+
+
 async def extrafanart_download(extrafanart: list[str], extrafanart_from: str, folder_new_path: Path) -> bool | None:
     start_time = time.time()
     download_files = manager.config.download_files
     keep_files = manager.config.keep_files
-    extrafanart_list = extrafanart
     extrafanart_folder_path = folder_new_path / "extrafanart"
 
     # 不下载不保留时删除返回
@@ -880,61 +931,25 @@ async def extrafanart_download(extrafanart: list[str], extrafanart_from: str, fo
             await to_thread(shutil.rmtree, extrafanart_folder_path, ignore_errors=True)
         return
 
-    # 本地存在 extrafanart_folder，且勾选保留旧文件时，不下载
-    if DownloadableFile.EXTRAFANART in keep_files and await aiofiles.os.path.exists(extrafanart_folder_path):
-        LogBuffer.log().write(f"\n 🍀 Extrafanart done! (old)({get_used_time(start_time)}s) ")
-        return True
-
-    # 如果 extrafanart 不下载
     if DownloadableFile.EXTRAFANART not in download_files:
         return True
+    if not extrafanart:
+        return None
 
-    # 检测链接有效性
-    if extrafanart_list and await check_url(extrafanart_list[0]):
-        extrafanart_folder_path_temp = extrafanart_folder_path
-        if await aiofiles.os.path.exists(extrafanart_folder_path_temp):
-            extrafanart_folder_path_temp = extrafanart_folder_path.with_name(
-                extrafanart_folder_path.name + "[DOWNLOAD]"
-            )
-            if not await aiofiles.os.path.exists(extrafanart_folder_path_temp):
-                await aiofiles.os.makedirs(extrafanart_folder_path_temp)
-        else:
-            await aiofiles.os.makedirs(extrafanart_folder_path_temp)
-
-        extrafanart_count = 0
-        extrafanart_count_succ = 0
-        task_list = []
-        for extrafanart_url in extrafanart_list:
-            extrafanart_count += 1
-            extrafanart_name = "fanart" + str(extrafanart_count) + ".jpg"
-            extrafanart_file_path = extrafanart_folder_path_temp / extrafanart_name
-            task_list.append((extrafanart_url, extrafanart_file_path, extrafanart_folder_path_temp, extrafanart_name))
-
-        # 使用异步并发执行下载任务
-        tasks = [download_extrafanart_task(task) for task in task_list]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-
-        for res in results:
-            if res is True:
-                extrafanart_count_succ += 1
-        if extrafanart_count_succ == extrafanart_count:
-            if extrafanart_folder_path_temp != extrafanart_folder_path:
-                await to_thread(shutil.rmtree, extrafanart_folder_path)
-                await aiofiles.os.rename(extrafanart_folder_path_temp, extrafanart_folder_path)
-            LogBuffer.log().write(
-                f"\n 🍀 ExtraFanart done! ({extrafanart_from} {extrafanart_count_succ}/{extrafanart_count})({get_used_time(start_time)}s)"
-            )
-            return True
-        else:
-            LogBuffer.log().write(
-                f"\n 🟠 ExtraFanart download failed! ({extrafanart_from} {extrafanart_count_succ}/{extrafanart_count})({get_used_time(start_time)}s)"
-            )
-            if extrafanart_folder_path_temp != extrafanart_folder_path:
-                await to_thread(shutil.rmtree, extrafanart_folder_path_temp)
-            else:
-                LogBuffer.log().write(f"\n 🍀 ExtraFanart done! (incomplete)({get_used_time(start_time)}s)")
-                return False
-        LogBuffer.log().write("\n 🟠 ExtraFanart download failed! 将继续使用之前的本地文件！")
-    if await aiofiles.os.path.exists(extrafanart_folder_path):  # 使用旧文件
-        LogBuffer.log().write(f"\n 🍀 ExtraFanart done! (old)({get_used_time(start_time)}s)")
-        return True
+    if extrafanart_folder_path.is_symlink() or extrafanart_folder_path.is_junction():
+        LogBuffer.log().write("\n 跳过链接指向的剧照目录")
+        return False
+    keep = DownloadableFile.EXTRAFANART in keep_files
+    await aiofiles.os.makedirs(extrafanart_folder_path, exist_ok=True)
+    results = await asyncio.gather(
+        *(
+            LogBuffer.child(_ensure_still, url, extrafanart_folder_path, index, keep)
+            for index, url in enumerate(extrafanart, 1)
+        ),
+        return_exceptions=True,
+    )
+    count = sum(result is True for result in results)
+    complete = count == len(results)
+    status = "🍀 剧照齐全" if complete else "🟠 剧照不完整"
+    LogBuffer.log().write(f"\n {status} ({extrafanart_from} {count}/{len(results)})({get_used_time(start_time)}s)")
+    return complete

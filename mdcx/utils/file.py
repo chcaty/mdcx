@@ -165,6 +165,15 @@ def _check_pic_blocking(p: str | Path):
         return img.size
 
 
+async def valid_picture(path: Path) -> bool:
+    """检查已有图片，不删除原文件。"""
+    try:
+        await asyncio.to_thread(_check_pic_blocking, path)
+    except Exception:
+        return False
+    return True
+
+
 async def check_pic_async(p: str | Path):
     """异步检查图片文件"""
     if await aiofiles.os.path.exists(p):

@@ -41,7 +41,7 @@ from .actor_thumbs import ActorThumbs
 from .file import creat_folder, deal_old_files, get_file_info_v2, get_output_name, move_movie
 from .file_crawler import FileScraper
 from .image import add_mark
-from .nfo import get_nfo_data, prepare_actor_thumbs, restore_missing_outline, write_nfo
+from .nfo import get_nfo_data, missing_nfo_fields, prepare_actor_thumbs, restore_missing_outline, write_nfo
 from .translate import translate_actor, translate_info, translate_title_outline
 from .utils import (
     add_definition_tag,
@@ -58,6 +58,7 @@ from .web import (
     poster_download,
     thumb_download,
     trailer_download,
+    verify_main_images,
 )
 
 if TYPE_CHECKING:
@@ -328,6 +329,9 @@ class Scraper:
                     + ("-" if file_info.definition else "")
                     + file_info.definition
                 )
+                if other.missing:
+                    show_data.show_name += f"  [缺项：{'、'.join(other.missing)}]"
+                    signal.show_log_text(f" 🟠 {number} 文件已处理，缺项：{'、'.join(other.missing)}")
                 signal.show_list_name("succ", show_data, number)
             else:
                 Flags.fail_count += 1
@@ -688,9 +692,16 @@ class Scraper:
                 # 加水印
                 await add_mark(other, file_info, res.mosaic)
 
+                if not await verify_main_images(other, thumb_final_path, poster_final_path, fanart_final_path):
+                    if portraits:
+                        portraits.cancel()
+                    return None, None
+
                 # 下载剧照和剧照副本
                 if single_folder_catched:
-                    await extrafanart_download(res.extrafanart, res.extrafanart_from, folder_new_path)
+                    stills = await extrafanart_download(res.extrafanart, res.extrafanart_from, folder_new_path)
+                    if stills is False:
+                        other.missing.append("剧照")
                     await extrafanart_copy2(folder_new_path)
                     await extrafanart_extras_copy(folder_new_path)
 
@@ -700,6 +711,8 @@ class Scraper:
                 await copy_trailer_to_theme_videos(folder_new_path, naming_rule)
 
         # 生成nfo文件
+        if portraits:
+            other.missing.extend(missing_nfo_fields(res, portraits.result()))
         if not await write_nfo(
             file_info,
             res,
