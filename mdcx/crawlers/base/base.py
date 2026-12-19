@@ -8,8 +8,7 @@ from urllib.parse import urlsplit
 
 from parsel import Selector
 from patchright._impl._api_structures import SetCookieParam
-from patchright.async_api import Browser, BrowserContext, Response
-from patchright.async_api import TimeoutError as BrowserTimeout
+from patchright.async_api import Browser, BrowserContext
 
 from mdcx.config.models import Website
 from mdcx.models.types import CrawlerInput, CrawlerResponse, CrawlerResult
@@ -43,7 +42,6 @@ class GenericBaseCrawler[T: Context = Context](ABC):
         self.base_url: str = base_url.rstrip("/") or self.base_url_()
         self.lock = Lock()
         self.browser = browser
-        self.browser_visible = False
         """此实例会被多个 Crawler 复用, 其生命周期由调用方负责管理. 但创建的 Context 由每个 Crawler 独立管理."""
         self._browser_context: BrowserContext | None = None
 
@@ -256,44 +254,19 @@ class GenericBaseCrawler[T: Context = Context](ABC):
         assert self._browser_context is not None
         try:
             async with await self._browser_context.new_page() as page:
-                # 验证可能导致主文档重新导航。只看主文档，忽略广告或其他子资源的响应。
-                document: Response | None = None
-
-                def on_response(response: Response):
-                    nonlocal document
-                    if response.request.is_navigation_request() and response.frame == page.main_frame:
-                        document = response
-
-                page.on("response", on_response)
-                await page.goto(url, wait_until=wait_until, timeout=15000)
-                for attempt in range(2):
-                    if document is None:
-                        return None, "浏览器未收到主文档响应"
-                    content = await page.content()
-                    status = document.status
-                    headers = document.headers
-                    if headers.get("cf-mitigated") == "challenge" or is_verification_page(content):
-                        denied = f"HTTP {status}（Cloudflare 安全验证未完成）"
-                        if attempt:
-                            return None, denied
-                        # 不点击、填写或提交验证表单，等待正常页面加载或用户完成验证。
-                        ctx.debug("浏览器正在等待站点安全验证")
-                        try:
-                            await page.wait_for_event(
-                                "framenavigated",
-                                predicate=lambda frame: frame == page.main_frame,
-                                timeout=60000 if self.browser_visible else 5000,
-                            )
-                            await page.wait_for_load_state("domcontentloaded", timeout=10000)
-                        except BrowserTimeout:
-                            return None, denied
-                        continue
-                    if status == 403:
-                        return None, f"HTTP 403（{forbidden_reason(content, headers.get('server', ''))}）"
-                    if status >= 400:
-                        return None, f"HTTP {status}"
-                    return content, ""
-                return None, "站点安全验证未完成"
+                document = await page.goto(url, wait_until=wait_until, timeout=15000)
+                if document is None:
+                    return None, "浏览器未收到主文档响应"
+                content = await page.content()
+                status = document.status
+                headers = document.headers
+                if headers.get("cf-mitigated") == "challenge" or is_verification_page(content):
+                    return None, f"HTTP {status}（Cloudflare 安全验证未完成）"
+                if status == 403:
+                    return None, f"HTTP 403（{forbidden_reason(content, headers.get('server', ''))}）"
+                if status >= 400:
+                    return None, f"HTTP {status}"
+                return content, ""
         except Exception as e:
             return None, f"浏览器请求失败: {e}"
 

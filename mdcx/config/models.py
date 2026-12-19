@@ -86,8 +86,7 @@ class TranslateConfig(BaseModel):
 
 
 class SiteConfig(BaseModel):
-    use_browser: bool = Field(default=False, title="使用浏览器请求")
-    show_browser: bool = Field(default=False, title="显示浏览器以便手动验证")
+    use_browser: bool = Field(default=False, title="使用无头浏览器")
     custom_url: HttpUrl | None = Field(default=None, title="自定义网址")
 
 

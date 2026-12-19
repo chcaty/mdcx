@@ -139,8 +139,6 @@ class FileScraper:
         # 对爬虫函数调用添加超时限制, 超时异常由调用者处理
         if os.getenv("DEBUG"):
             timeout = None
-        elif timeout is not None and c.browser_visible is True:
-            timeout += 60  # 仅在用户选择显示浏览器时留出人工验证时间
         r = await asyncio.wait_for(c.run(task_input.for_site(website)), timeout=timeout)
         return r
 

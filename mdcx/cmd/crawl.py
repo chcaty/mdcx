@@ -223,7 +223,7 @@ async def _fetch_async(
         log_fn=lambda msg: console.print(f"[dim][AsyncWebClient] {msg}[/dim]"),
     )
 
-    browser_provider = BrowserProvider(manager.config, visible=use_browser)
+    browser_provider = BrowserProvider(manager.config)
 
     try:
         with Progress(
@@ -240,7 +240,6 @@ async def _fetch_async(
                     base_url=manager.config.get_site_url(website),
                     browser=await browser_provider.get_browser() if use_browser else None,
                 )
-                crawler.browser_visible = use_browser
                 crawler_input = CrawlerInput.empty()
                 crawler_input.appoint_url = url
                 progress.update(task, description="正在请求详情页...")

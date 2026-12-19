@@ -641,9 +641,7 @@ def save_config(self: "MyMAinWindow"):
                 manager.config.site_configs.setdefault(site, SiteConfig()).custom_url = HttpUrl(url)
         elif site in manager.config.site_configs:
             manager.config.site_configs[site].custom_url = None
-        settings = manager.config.site_configs.setdefault(site, SiteConfig())
-        settings.use_browser = use_browser
-        settings.show_browser = use_browser and self.Ui.checkBox_site_show_browser.isChecked()
+        manager.config.site_configs.setdefault(site, SiteConfig()).use_browser = use_browser
 
     manager.config.javdb = self.Ui.plainTextEdit_cookie_javdb.toPlainText()  # javdb cookie
     manager.config.javbus = self.Ui.plainTextEdit_cookie_javbus.toPlainText()  # javbus cookie

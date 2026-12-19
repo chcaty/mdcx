@@ -955,7 +955,6 @@ def load_config(self: "MyMAinWindow"):
             self.Ui.lineEdit_site_custom_url.setText(manager.config.get_site_url(Website(site)))
             site_config = manager.config.get_site_config(Website(site))
             self.Ui.checkBox_site_use_browser.setChecked(site_config.use_browser)
-            self.Ui.checkBox_site_show_browser.setChecked(site_config.show_browser)
 
         self.Ui.lineEdit_api_token_theporndb.setText(manager.config.theporndb_api_token)
         # javdb cookie

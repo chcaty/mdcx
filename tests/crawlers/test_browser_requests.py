@@ -1,7 +1,6 @@
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
-from patchright.async_api import TimeoutError as BrowserTimeout
 
 from mdcx.config.enums import Website
 from mdcx.config.manager import manager
@@ -24,23 +23,21 @@ async def test_browser_is_opt_in_and_isolated_per_site(monkeypatch):
     monkeypatch.delenv("MDCX_SHOW_BROWSER", raising=False)
     config = Config(
         site_configs={
-            Website.JAVLIBRARY: SiteConfig(use_browser=True, show_browser=True),
+            Website.JAVLIBRARY: SiteConfig(use_browser=True),
             Website.AIRAV: SiteConfig(use_browser=True),
         }
     )
+    playwright = AsyncMock()
+    monkeypatch.setattr("mdcx.browser.async_playwright", Mock(return_value=playwright))
     provider = CrawlerProvider(config, Mock())
-    visible = AsyncMock()
-    hidden = AsyncMock()
-    provider.visible_browser_provider.get_browser = visible
-    provider.browser_provider.get_browser = hidden
     try:
         library = await provider.get(Website.JAVLIBRARY)
-        assert library.browser is visible.return_value and library.browser_visible
         airav = await provider.get(Website.AIRAV)
-        assert airav.browser is hidden.return_value and not airav.browser_visible
+        launch = playwright.start.return_value.chromium.launch
+        launch.assert_awaited_once()
+        assert launch.await_args.kwargs["headless"] is True
+        assert library.browser is airav.browser is launch.return_value
         assert (await provider.get(Website.JAVDB)).browser is None
-        visible.assert_awaited_once()
-        hidden.assert_awaited_once()
     finally:
         await provider.close()
 
@@ -94,36 +91,31 @@ async def test_custom_site_relative_detail_and_session():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("completed", [False, True])
-async def test_browser_waits_for_document_and_closes_page(completed):
-    client = Mock(proxy=None)
+@pytest.mark.parametrize(
+    "status,headers,content,reason",
+    [
+        (200, {}, "<p>Content</p>", ""),
+        (403, {"cf-mitigated": "challenge"}, "<title>Just a moment...</title>", "验证未完成"),
+        (200, {}, "<script>window._cf_chl_opt = {}</script>", "验证未完成"),
+        (403, {}, "<p>Forbidden</p>", "拒绝访问"),
+    ],
+)
+async def test_browser_returns_without_waiting_for_interaction(status, headers, content, reason):
     browser = AsyncMock()
     context = browser.new_context.return_value
     page = MagicMock()
     context.new_page.return_value.__aenter__.return_value = page
-    crawler = JavLibraryCrawler(client, browser=browser)
-    crawler.browser_visible = True
+    page.goto = AsyncMock(return_value=Mock(status=status, headers=headers))
+    page.content = AsyncMock(return_value=content)
+    crawler = JavLibraryCrawler(Mock(proxy=None), browser=browser)
     ctx = crawler.new_context(sample())
-
-    def navigate(status):
-        response = Mock(
-            status=status, headers={"cf-mitigated": "challenge"} if status == 403 else {}, frame=page.main_frame
-        )
-        response.request.is_navigation_request.return_value = True
-        page.on.call_args.args[1](response)
-
-    page.goto = AsyncMock(side_effect=lambda *a, **kw: navigate(403))
-    page.content = AsyncMock(side_effect=["<title>Just a moment...</title>", "<p>Content</p>"])
-    page.wait_for_event = AsyncMock(
-        side_effect=(lambda *a, **kw: navigate(200)) if completed else BrowserTimeout("timeout")
-    )
-    page.wait_for_load_state = AsyncMock()
     text, error = await crawler._browser_fetch(ctx, "https://example.test/")
-    if completed:
-        assert text == "<p>Content</p>" and not error
+    if reason:
+        assert text is None and reason in error
     else:
-        assert text is None and "验证未完成" in error
-    assert page.wait_for_event.await_args.kwargs["timeout"] == 60000
+        assert text == content and not error
+    page.wait_for_event.assert_not_called()
+    page.wait_for_load_state.assert_not_called()
     context.new_page.return_value.__aexit__.assert_awaited_once()
     await crawler.close()
     context.close.assert_awaited_once()
