@@ -45,7 +45,6 @@ from mdcx.core.scraper import again_search, get_remain_list, start_new_scrape
 from mdcx.image import get_pixmap
 from mdcx.models.enums import FileMode
 from mdcx.models.flags import Flags
-from mdcx.models.log_buffer import LogBuffer
 from mdcx.models.types import CrawlersResult, FileInfo, OtherInfo, ShowData
 from mdcx.signals import signal_qt
 from mdcx.tools.actress_db import ActressDB
@@ -113,7 +112,7 @@ class MyMAinWindow(QMainWindow):
         self.logs_counts = 0  # 日志次数（每1w次清屏）
         self.req_logs_counts = 0  # 日志次数（每1w次清屏）
         self.file_main_open_path = Path()  # 主界面打开的文件路径
-        self.json_array: dict[str, ShowData] = {}  # 主界面右侧结果树状数据
+        self._editing_data: ShowData | None = None
 
         self.window_radius = 0  # 窗口四角弧度，为0时表示显示窗口标题栏
         self.window_border = 0  # 窗口描边，为0时表示显示窗口标题栏
@@ -141,8 +140,6 @@ class MyMAinWindow(QMainWindow):
         self.start_click_time = 0
         self.start_click_pos: QPoint
         self.window_marjin = None
-        self.now_show_name = None
-        self.show_name = None
         self.t_net = None
         self.options: QFileDialog.Options | QFileDialog.Option
         self.tray_icon: QSystemTrayIcon
@@ -777,40 +774,35 @@ class MyMAinWindow(QMainWindow):
         self.Ui.progressBar_scrape.setProperty("value", value)
 
     # region 刮削结果显示
-    def _addTreeChild(self, result, filename):
-        node = QTreeWidgetItem()
-        node.setText(0, filename)
-        if result == "succ":
-            self.item_succ.addChild(node)
-        else:
-            self.item_fail.addChild(node)
-        # self.Ui.treeWidget_number.verticalScrollBar().setValue(self.Ui.treeWidget_number.verticalScrollBar().maximum())
-        # self.Ui.treeWidget_number.setCurrentItem(node)
-        # self.Ui.treeWidget_number.scrollToItem(node)
+    def _selected_result(self) -> ShowData | None:
+        items = self.Ui.treeWidget_number.selectedItems()
+        return items[0].data(0, Qt.UserRole) if items else None
 
     def show_list_name(self, status: Literal["succ", "fail"], show_data: ShowData, real_number=""):
-        # 添加树状节点
-        self._addTreeChild(status, show_data.show_name)
-
-        if not show_data.data.title:
-            show_data.data.title = LogBuffer.error().get()
+        # 成功、失败分别计数，多条记录可能有相同的显示名。
+        if not show_data.data.number:
             show_data.data.number = real_number
-        self.show_name = show_data.show_name
-        self.set_main_info(show_data)
-        self.json_array[show_data.show_name] = show_data
+        parent = self.item_succ if status == "succ" else self.item_fail
+        node = QTreeWidgetItem([show_data.show_name])
+        node.setData(0, Qt.UserRole, show_data)
+        parent.addChild(node)
+        if self._selected_result() is None and self.Ui.widget_nfo.isHidden():
+            self.set_main_info(show_data)
 
     def set_main_info(self, show_data: "ShowData | None"):
-        if show_data is not None:
+        if show_data is not None and show_data.show_name:
             self.show_data = show_data
             file_info = show_data.file_info
             data = show_data.data
             other = show_data.other
-            self.show_name = show_data.show_name
         else:
+            self.show_data = None
+            self._editing_data = None
+            self.Ui.widget_nfo.hide()
+            self.Ui.treeWidget_number.clearSelection()
             file_info = FileInfo.empty()
             data = CrawlersResult.empty()
             other = OtherInfo.empty()
-            self.show_name = None
         try:
             number = data.number
             self.Ui.label_number.setToolTip(number)
@@ -845,11 +837,9 @@ class MyMAinWindow(QMainWindow):
             self.Ui.label_tag.setText(tag)
             self.Ui.label_release.setText(str(data.release))
             self.Ui.label_release.setToolTip(str(data.release))
-            if data.runtime:
-                self.Ui.label_runtime.setText(str(data.runtime) + " 分钟")
-                self.Ui.label_runtime.setToolTip(str(data.runtime) + " 分钟")
-            else:
-                self.Ui.label_runtime.setText("")
+            runtime = f"{data.runtime} 分钟" if data.runtime else ""
+            self.Ui.label_runtime.setText(runtime)
+            self.Ui.label_runtime.setToolTip(runtime)
             self.Ui.label_director.setText(str(data.director))
             self.Ui.label_director.setToolTip(str(data.director))
             series = str(data.series)
@@ -917,16 +907,13 @@ class MyMAinWindow(QMainWindow):
     # endregion
 
     # 主界面-点击树状条目
-    def treeWidget_number_clicked(self, qmodeLindex):
-        item = self.Ui.treeWidget_number.currentItem()
-        if item and item.text(0) != "成功" and item.text(0) != "失败":
-            try:
-                index_json = str(item.text(0))
-                self.set_main_info(self.json_array[str(index_json)])
-                if not self.Ui.widget_nfo.isHidden():
-                    self._show_nfo_info()
-            except Exception:
-                signal_qt.show_traceback_log(item.text(0) + ": No info!")
+    def treeWidget_number_clicked(self):
+        selected = self._selected_result()
+        if selected is None:
+            return
+        self.set_main_info(selected)
+        if not self.Ui.widget_nfo.isHidden():
+            self._show_nfo_info()
 
     def _check_main_file_path(self):
         if self.file_main_open_path == Path() or not self.file_main_open_path.is_file():
@@ -1135,12 +1122,12 @@ class MyMAinWindow(QMainWindow):
     # region 主界面编辑nfo
     def _show_nfo_info(self):
         try:
-            if not self.show_name:
+            self._editing_data = None
+            show_data = self.show_data
+            if show_data is None:
                 return
-            show_data = self.json_array[self.show_name]
             json_data = show_data.data
             file_info = show_data.file_info
-            self.now_show_name = show_data.show_name
             actor = json_data.actor
             if json_data.all_actor and NfoInclude.ACTOR_ALL in manager.config.nfo_include_new:
                 actor = json_data.all_actor
@@ -1164,17 +1151,18 @@ class MyMAinWindow(QMainWindow):
             self.Ui.lineEdit_nfo_poster.setText(json_data.poster)
             self.Ui.lineEdit_nfo_cover.setText(json_data.thumb)
             self.Ui.lineEdit_nfo_trailer.setText(json_data.trailer)
-            all_items = [self.Ui.comboBox_nfo.itemText(i) for i in range(self.Ui.comboBox_nfo.count())]
-            self.Ui.comboBox_nfo.setCurrentIndex(all_items.index(json_data.country))
+            self.Ui.comboBox_nfo.setCurrentIndex(self.Ui.comboBox_nfo.findText(json_data.country))
+            self.Ui.label_save_tips.clear()
+            self._editing_data = show_data
         except Exception:
             if not signal_qt.stop:
                 signal_qt.show_traceback_log(traceback.format_exc())
 
     def save_nfo_info(self):
         try:
-            if self.now_show_name is None:
+            show_data = self._editing_data
+            if show_data is None or show_data is not self.show_data:
                 return
-            show_data = self.json_array[self.now_show_name]
             json_data = show_data.data
             file_info = show_data.file_info
             nfo_path = file_info.file_path.with_suffix(".nfo")

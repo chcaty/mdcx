@@ -141,8 +141,7 @@ def Init_Singal(self: "MyMAinWindow"):
     # endregion
 
     # region 控件点击
-    # self.Ui.treeWidget_number.clicked.connect(self.treeWidget_number_clicked)
-    self.Ui.treeWidget_number.selectionModel().selectionChanged.connect(self.treeWidget_number_clicked)
+    self.Ui.treeWidget_number.itemSelectionChanged.connect(self.treeWidget_number_clicked)
     self.Ui.pushButton_close.clicked.connect(self.pushButton_close_clicked)
     self.Ui.pushButton_min.clicked.connect(self.pushButton_min_clicked)
     self.Ui.pushButton_main.clicked.connect(self.pushButton_main_clicked)

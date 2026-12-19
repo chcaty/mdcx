@@ -337,15 +337,21 @@ class Scraper:
                     + ("-" if file_info.definition else "")
                     + file_info.definition
                 )
-                signal.show_list_name("fail", show_data, number)
-                if e := LogBuffer.error().get():
+                # 错误缓冲按任务隔离，切换到 GUI 线程前取得本条结果的错误。
+                show_data.data.number = number
+                show_data.data.title = LogBuffer.error().get()
+                if e := show_data.data.title:
                     LogBuffer.log().write(f"\n 🔴 [Failed] Reason: {e}")
                     if "WinError 5" in e:
                         LogBuffer.log().write(
                             "\n 🔴 该问题为权限问题：请尝试以管理员身份运行，同时关闭其他正在运行的Python脚本！"
                         )
-                failed_folder = get_movie_path_setting(file_path).failed_folder
-                fail_file_path = await move_file_to_failed_folder(failed_folder, file_path, folder_old_path)
+                try:
+                    failed_folder = get_movie_path_setting(file_path).failed_folder
+                    fail_file_path = await move_file_to_failed_folder(failed_folder, file_path, folder_old_path)
+                    show_data.file_info.file_path = fail_file_path
+                finally:
+                    signal.show_list_name("fail", show_data, number)
                 Flags.failed_list.append((fail_file_path, LogBuffer.error().get()))
                 await self._failed_file_info_show(str(Flags.fail_count), fail_file_path, LogBuffer.error().get())
                 signal.view_failed_list_settext.emit(f"失败 {Flags.fail_count}")
