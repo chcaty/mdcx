@@ -1,5 +1,38 @@
 # 刮削网站状态记录
 
+## 默认自动刮削复测
+
+按影片类别和字段优先级取交集，每个字段取得有效结果后停止继续查找。下表覆盖前次实测可用的 16 个入口。Getchu 和 Getchu_DMM 共享 DL 解析器。
+
+| 分类或字段 | 默认来源与顺序 |
+| --- | --- |
+| 有码标题 | JavBus、AvWho、适用的片商官网、XCITY、IQQTV、Jav321、JAVDatabase |
+| 有码演员 | 优先 JavCodeWiki，其次 JavBus、AvWho。保留各站返回的演员头像链接 |
+| 有码简介和原文 | Dahlia（DLD 开头）、Fantastica（FA 开头）、Official、VoiceAVI、AvWho、XCITY、IQQTV、Jav321 |
+| 无码、素人 | JavBus、IQQTV、Jav321 按字段补充 |
+| 专用来源 | FC2 使用 FC2 官网，国产使用 HSCangKu，KIN8 和 DLID 分别直连 KIN8 和 Getchu，Getchu 或里番目录走 Getchu_DMM |
+| 欧美 | 保留 JavBus 和需要 API 凭据的 ThePornDB。后者未计入这 16 个入口 |
+
+新配置使用以上规则。升级时逐项识别旧默认值，保留自定义站点组、字段顺序、语言和翻译开关。DMM、JavDB 等仍可手动启用。IQQTV 的简体中文简介需要相应的字段语言偏好，默认简介语言仍为日文。
+
+使用独立默认配置调用 `FileScraper.run`，不指定网站，不写入媒体库。网络超时设为 7 秒，重试参数为 1，跳过 VR 图片尺寸探测。此处只检查元数据和头像链接，未下载头像或验证播放器显示。
+
+| 样本 | 标题来源 | 演员数 | 简介来源及字符数 | 头像链接数 |
+| --- | --- | ---: | --- | ---: |
+| OAE-320 | JavBus | 1 | VoiceAVI · 100 | 1 |
+| T38-069 | JavBus | 3 | XCITY · 180 | 1 |
+| SNOS-157 | JavBus | 1 | Official · 385 | 1 |
+| DLDSS-177 | JavBus | 1 | Dahlia · 199 | 0 |
+| FAKWM-064 | Fantastica | 1 | Fantastica · 343 | 0 |
+| MXGS563 | JavBus | 1 | XCITY · 143 | 1 |
+| FC2-1723984 | FC2 | 1 | FC2 · 15 | 0 |
+| IDG5401 | HSCangKu | 0 | 未返回 | 0 |
+| KIN8-3681 | KIN8 | 1 | KIN8 · 724 | 0 |
+| DLID4024984 | Getchu | 0 | Getchu · 1334 | 0 |
+| getchu/ITEM4024984.mp4 | Getchu_DMM | 0 | Getchu_DMM · 1334 | 0 |
+
+最后两行对应同一件商品。另从模拟文件名重新提取 OAE-320、T38-069、FC2-1723984、IDG-5401 和 MXGS-563 后复测，五个样本的标题来源、演员数和简介长度与上表一致。以上记录是一次联网测试，单个来源是否被调用取决于前序字段命中情况。以下为历次检查记录，XCITY 已在新版默认配置中恢复启用。
+
 ## 2026-12-19 复测 15 个 HTTP 403 来源
 
 使用独立配置，不带个人 Cookie。第一次使用普通 HTTP 客户端，12 个站点返回 Cloudflare 安全验证页，另 3 个返回明确拒绝。随后用临时无头 Chrome 会话复测前 12 个站点，另外 3 个核对原始拒绝原因。当前有 1 个来源部分恢复，14 个在本次网络环境下仍无法自动获取作品数据。沿用下方全站检查口径，历次实测合计 16 个入口至少有一个有效样本。

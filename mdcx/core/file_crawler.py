@@ -1,6 +1,7 @@
 import asyncio
 import os
 import re
+from dataclasses import replace
 from itertools import chain
 from typing import TYPE_CHECKING
 
@@ -147,6 +148,13 @@ class FileScraper:
         获取一组网站的数据：按照设置的网站组，请求各字段数据，并返回最终的数据
         采用按需请求策略：仅请求必要的网站，失败时才请求下一优先级网站
         """
+        # 片商专站只查询本厂牌，手动指定单站仍可直接刮削。
+        number = task_input.number.upper()
+        if not number.startswith("DLD"):
+            type_sites = type_sites - {Website.DAHLIA}
+        if not number.startswith("FA"):
+            type_sites = type_sites - {Website.FANTASTICA}
+
         all_res: dict[tuple[Website, Language], CrawlerResult] = {}
         failed: dict[tuple[Website, Language], str] = {}
         reduced = CrawlersResult.empty()
@@ -172,6 +180,9 @@ class FileScraper:
                 # 如果网站不支持多语言, 则使用 UNDEFINED
                 if site not in MULTI_LANGUAGE_WEBSITES:
                     key = (site, Language.UNDEFINED)
+                elif f_lang == Language.UNDEFINED and key not in all_res:
+                    # 未指定语言时实际请求日文，复用同一份请求或失败记录。
+                    key = (site, Language.JP)
 
                 # 如果已有该网站数据，直接使用
                 if key in all_res:
@@ -186,7 +197,7 @@ class FileScraper:
                         task_input.language = f_lang
                         task_input.org_language = f_lang
                         # 多语言网站, 指定一个默认语言
-                        if site in MULTI_LANGUAGE_WEBSITES and key[1] == Language.UNDEFINED:
+                        if site in MULTI_LANGUAGE_WEBSITES and f_lang == Language.UNDEFINED:
                             task_input.language = Language.JP
                             task_input.org_language = Language.JP
                         web_data = await self._call_crawler(task_input, site)
@@ -217,7 +228,10 @@ class FileScraper:
                 # 添加 external_id
                 reduced.external_ids[site] = site_data.external_id
 
-                if field == CrawlerResultFields.POSTER:
+                if field == CrawlerResultFields.TITLE and site == Website.FC2:
+                    # FC2 的分类来自详情页标签，无法仅凭番号判断。
+                    reduced.mosaic = site_data.mosaic
+                elif field == CrawlerResultFields.POSTER:
                     reduced.image_download = site_data.image_download
                 elif field == CrawlerResultFields.ORIGINALTITLE and site_data.actor:
                     reduced.amazon_orginaltitle_actor = site_data.actor.split(",")[0]
@@ -340,17 +354,18 @@ class FileScraper:
                 or mosaic == "國產"
                 or (re.search(r"([^A-Z]|^)MD[A-Z-]*\d{4,}", file_number) and "MDVR" not in file_number)
                 or re.search(r"MKY-[A-Z]+-\d{3,}", file_number)
+                or re.fullmatch(r"IDG[-_ ]?\d{3,}", file_number, re.I)
             ):
-                task_input.mosaic = "国产"
+                mosaic = task_input.mosaic = "国产"
                 res = await self._call_crawlers(task_input, self.config.website_guochan)
 
             # =======================================================================kin8
-            elif file_number.startswith("KIN8"):
+            elif file_number.upper().startswith("KIN8"):
                 website = Website.KIN8
                 res = await self._call_specific_crawler(task_input, website)
 
             # =======================================================================同人
-            elif file_number.startswith("DLID"):
+            elif file_number.upper().startswith("DLID"):
                 website = Website.GETCHU
                 res = await self._call_specific_crawler(task_input, website)
 
@@ -366,12 +381,9 @@ class FileScraper:
 
             # =======================================================================FC2-111111
             elif "FC2" in file_number.upper():
-                file_number_1 = re.search(r"\d{5,}", file_number)
-                if file_number_1:
-                    file_number_1.group()
-                    res = await self._call_crawlers(task_input, self.config.website_fc2)
-                else:
-                    raise Exception(f"未识别的 FC2 番号: {file_number}")
+                if not re.search(r"\d{5,}", file_number):
+                    raise ValueError(f"未识别的 FC2 番号: {file_number}")
+                res = await self._call_crawlers(task_input, self.config.website_fc2)
 
             # =======================================================================sexart.15.06.14
             elif re.search(r"[^.]+\.\d{2}\.\d{2}\.\d{2}", file_number) or (
@@ -388,8 +400,12 @@ class FileScraper:
                 res = await self._call_crawlers(task_input, self.config.website_suren)
 
             # =======================================================================ssni00321
-            elif re.match(r"\D{2,}00\d{3,}", file_number) and "-" not in file_number and "_" not in file_number:
-                res = await self._call_crawlers(task_input, {Website.DMM})
+            elif match := re.fullmatch(r"([a-zA-Z]{2,})00(\d{3,})", file_number):
+                if Website.DMM in self.config.website_youma:
+                    res = await self._call_crawlers(task_input, {Website.DMM})
+                else:
+                    normalized = f"{match[1].upper()}-{match[2]}"
+                    res = await self._call_crawlers(replace(task_input, number=normalized), self.config.website_youma)
 
             # =======================================================================剩下的（含匹配不了）的按有码来刮削
             else:
