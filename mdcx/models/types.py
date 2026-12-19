@@ -366,6 +366,7 @@ class CrawlersResult(BaseCrawlerResult):
 
     actor_thumbs: dict[str, str] = field(default_factory=dict)
     fanza_id: str = ""
+    thumb_fallback_sites: list[Website] = field(default_factory=list)
 
     @classmethod
     def empty(cls) -> "CrawlersResult":

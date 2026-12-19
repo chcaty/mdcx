@@ -8,6 +8,7 @@ import shutil
 import time
 import urllib.parse
 from asyncio import to_thread
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import aiofiles
@@ -530,6 +531,7 @@ async def thumb_download(
     cd_part: str,
     folder_new_path: Path,
     thumb_final_path: Path,
+    fallback: AsyncIterator[tuple[str, str]] | None = None,
 ) -> bool:
     start_time = time.time()
     poster_path = other.poster_path
@@ -570,58 +572,49 @@ async def thumb_download(
     # 获取高清背景图
     await _get_big_thumb(result, other)
 
-    # 下载图片
-    cover_url = result.thumb
-    cover_from = result.thumb_from
-    if cover_url:
-        cover_list = result.thumb_list
-        while (cover_from, cover_url) in cover_list:
-            cover_list.remove((cover_from, cover_url))
-        cover_list.insert(0, (cover_from, cover_url))
+    async def candidates():
+        yield result.thumb_from, result.thumb
+        if fallback is not None:
+            async for item in fallback:
+                yield item
+        else:
+            for item in result.thumb_list:
+                yield item
 
-        thumb_final_path_temp = thumb_final_path
-        if await aiofiles.os.path.exists(thumb_final_path):
-            thumb_final_path_temp = thumb_final_path.with_suffix(".[DOWNLOAD].jpg")
-        for each in cover_list:
-            if not each[1]:
-                continue
-            cover_from, cover_url = each
-            if not cover_url:
-                LogBuffer.log().write(
-                    f"\n 🟠 检测到 Thumb 图片失效! 跳过！({cover_from})({get_used_time(start_time)}s) " + each[1]
-                )
-                continue
-            result.thumb_from = cover_from
-            if await download_file_with_filepath(cover_url, thumb_final_path_temp, folder_new_path):
-                cover_size = await check_pic_async(thumb_final_path_temp)
-                if cover_size:
-                    if (
-                        not cover_from.startswith("Google")
-                        or cover_size == other.thumb_size
-                        or (
-                            cover_size[0] >= 800
-                            and abs(cover_size[0] / cover_size[1] - other.thumb_size[0] / other.thumb_size[1]) <= 0.1
-                        )
-                    ):
-                        # 图片下载正常，替换旧的 thumb.jpg
-                        if thumb_final_path_temp != thumb_final_path:
-                            await move_file_async(thumb_final_path_temp, thumb_final_path)
-                            await delete_file_async(thumb_final_path_temp)
-                        if cd_part:
-                            Flags.file_done_dic[result.number].update({"thumb": thumb_final_path})
-                        other.thumb_marked = False  # 表示还没有走加水印流程
-                        LogBuffer.log().write(f"\n 🍀 Thumb done! ({result.thumb_from})({get_used_time(start_time)}s) ")
-                        other.thumb_path = thumb_final_path
-                        return True
-                    else:
-                        await delete_file_async(thumb_final_path_temp)
-                        LogBuffer.log().write(
-                            f"\n 🟠 检测到 Thumb 分辨率不对{str(cover_size)}! 已删除 ({cover_from})({get_used_time(start_time)}s)"
-                        )
-                        continue
-                LogBuffer.log().write(f"\n 🟠 Thumb download failed! {cover_from}: {cover_url} ")
-    else:
-        LogBuffer.log().write("\n 🟠 Thumb url is empty! ")
+    thumb_final_path_temp = thumb_final_path
+    if await aiofiles.os.path.exists(thumb_final_path):
+        thumb_final_path_temp = thumb_final_path.with_suffix(".[DOWNLOAD].jpg")
+    tried = set()
+    async for cover_from, cover_url in candidates():
+        if not cover_url or cover_url in tried:
+            continue
+        tried.add(cover_url)
+        if not await download_file_with_filepath(cover_url, thumb_final_path_temp, folder_new_path):
+            continue
+        cover_size = await check_pic_async(thumb_final_path_temp)
+        if not cover_size:
+            continue
+        if (
+            cover_from.startswith("Google")
+            and cover_size != other.thumb_size
+            and not (
+                cover_size[0] >= 800
+                and other.thumb_size[1]
+                and abs(cover_size[0] / cover_size[1] - other.thumb_size[0] / other.thumb_size[1]) <= 0.1
+            )
+        ):
+            await delete_file_async(thumb_final_path_temp)
+            continue
+        if thumb_final_path_temp != thumb_final_path:
+            await aiofiles.os.replace(thumb_final_path_temp, thumb_final_path)
+        if cd_part:
+            Flags.file_done_dic[result.number].update({"thumb": thumb_final_path})
+        # 只在图片通过解码校验后更新来源，确保 NFO 和本地文件一致。
+        result.thumb_from, result.thumb = cover_from, cover_url
+        other.thumb_marked = False
+        other.thumb_path = thumb_final_path
+        LogBuffer.log().write(f"\n 🍀 Thumb done! ({cover_from})({get_used_time(start_time)}s) ")
+        return True
 
     # 下载失败，本地有图
     if thumb_path:

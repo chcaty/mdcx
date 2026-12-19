@@ -2,6 +2,7 @@ import asyncio
 import os
 import re
 from collections import OrderedDict, defaultdict
+from collections.abc import AsyncIterator
 from copy import deepcopy
 from dataclasses import replace
 from itertools import chain
@@ -18,7 +19,7 @@ from ..models.enums import FileMode
 from ..models.flags import Flags
 from ..models.log_buffer import LogBuffer
 from ..models.types import CrawlerDebugInfo, CrawlerInput, CrawlerResponse, CrawlerResult, CrawlersResult, CrawlTask
-from ..number import is_uncensored
+from ..number import is_uncensored, numbers_match, split_number
 from ..utils.dataclass import update
 
 if TYPE_CHECKING:
@@ -312,6 +313,13 @@ class FileScraper:
             LogBuffer.log().write(reduced.field_log)
             return None
 
+        # 只记录此分类下用户启用的缩略图来源，图片下载失败后再按优先级补查。
+        queried = {site for site, _ in chain(all_res, failed)}
+        has_thumb = {site for (site, _), data in all_res.items() if data.thumb}
+        reduced.thumb_fallback_sites = [
+            site for site in plan[CrawlerResultFields.THUMB][0] if site in has_thumb or site not in queried
+        ]
+
         # 需尽力收集的字段
         for data in all_res.values():
             if data.fanza_id and not reduced.fanza_id:
@@ -340,6 +348,31 @@ class FileScraper:
         reduced.site_log = f"\n 🌐 [website] {'-> '.join(req_info)}"
 
         return reduced
+
+    async def thumb_candidates(self, task: CrawlTask, result: CrawlersResult) -> AsyncIterator[tuple[str, str]]:
+        """主图失效时按原分类和优先级复用已取得的链接，缺少链接再查站点。"""
+        known = dict(result.thumb_list)
+        request = replace(task)
+        self._route(request)
+        language = self.config.get_field_config(CrawlerResultFields.THUMB).language
+        for site in result.thumb_fallback_sites:
+            if url := known.get(site.value):
+                yield site.value, url
+                continue
+            if site.value == result.thumb_from:
+                continue
+            lang = Language.JP if language == Language.UNDEFINED and site in MULTI_LANGUAGE_WEBSITES else language
+            try:
+                response = await self._call_crawler(replace(request, language=lang, org_language=lang), site)
+                data = response.data
+                if not data or not data.thumb:
+                    continue
+                number = request.for_site(site).number
+                if split_number(number) and data.number and not numbers_match(number, data.number):
+                    continue
+                yield site.value, data.thumb
+            except Exception as exc:
+                LogBuffer.log().write(f"\n 主图备用来源 {site} 查询失败: {_failure_reason(exc)}")
 
     async def _try_single_sources(
         self, task_input: CrawlerInput, sites: list[Website], *, speed: bool = False

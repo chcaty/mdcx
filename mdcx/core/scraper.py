@@ -513,8 +513,10 @@ class Scraper:
                 update_nfo = True
 
         # 本地 NFO 按文件读取，网络元数据由 FileScraper 在批次内复用。
+        thumb_candidates = None
         if not is_nfo_existed:
-            res = await self.file_scraper.run(file_info.crawl_task(), file_mode)
+            task = file_info.crawl_task()
+            res = await self.file_scraper.run(task, file_mode)
             if res is None:
                 return None, None
             # 处理 FileInfo 和 CrawlersResult 的共同字段, 即 number/mosaic/letters
@@ -522,6 +524,8 @@ class Scraper:
             # todo 注意, 实际上目前各 crawler 返回的 mosaic 和 number 字段并未被使用
             # 1. number 在 crawl 中被更新, 当前只可能取 file_info.number/short_number/appoint_number
             # 2. letters 在 crawl 过程不会变化, 直接取 file_info 的值
+            if res.thumb_fallback_sites:
+                thumb_candidates = self.file_scraper.thumb_candidates(task, res)
             res.letters = file_info.letters
             # 3. res.mosaic 在 crawl 中被更新, 实际上完全是由 file_info 的某些字段决定的, 和初始化 file_info.mosaic 的逻辑存在重复
             file_info.mosaic = res.mosaic
@@ -652,7 +656,9 @@ class Scraper:
         # 如果 final_pic_path 没处理过，这时才需要下载和加水印
         if pic_final_catched and file_can_download:
             # 下载thumb
-            if not await thumb_download(res, other, file_info.cd_part, folder_new_path, thumb_final_path):
+            if not await thumb_download(
+                res, other, file_info.cd_part, folder_new_path, thumb_final_path, thumb_candidates
+            ):
                 return None, None
 
             # 下载艺术图
