@@ -483,6 +483,7 @@ class ManualConfig:
         "avwho.com": Website.AVWHO,
         "javdatabase.com": Website.JAVDATABASE,
         "voice-avi.com": Website.VOICEAVI,
+        "koyoichi.com": Website.KOYOICHI,
         "dmm.co": Website.DMM,
         "fc2.com": Website.FC2,
         "fc2club": Website.FC2CLUB,

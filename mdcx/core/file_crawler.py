@@ -253,7 +253,11 @@ class FileScraper:
             # 速度模式只取一个站点的整份结果。分类组是集合，按标题优先级稳定排序。
             order = self.config.get_field_config(CrawlerResultFields.TITLE).site_prority
             candidates = dict.fromkeys([*order, *sorted(type_sites)])
-            sites = [s for s in candidates if s in type_sites and s not in (Website.VOICEAVI, Website.JAVCODEWIKI)]
+            sites = [
+                s
+                for s in candidates
+                if s in type_sites and s not in (Website.VOICEAVI, Website.JAVCODEWIKI, Website.KOYOICHI)
+            ]
             return await self._try_single_sources(task_input, sites, speed=True)
 
         plan = {}

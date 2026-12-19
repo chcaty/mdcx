@@ -30,6 +30,7 @@ from .javday import JavDayCrawler
 from .javdb_new import JavdbCrawler
 from .javlibrary import JavLibraryCrawler
 from .kin8 import Kin8Crawler
+from .koyoichi import KoyoichiCrawler
 from .love6 import Love6Crawler
 from .lulubar import LulubarCrawler
 from .madouqu import MadouquCrawler
@@ -83,5 +84,6 @@ register_crawler(MywifeCrawler)
 register_crawler(OfficialCrawler)
 register_crawler(PrestigeCrawler)
 register_crawler(ThePornDBCrawler)
+register_crawler(KoyoichiCrawler)
 register_crawler(VoiceAviCrawler)
 register_crawler(XcityCrawler)

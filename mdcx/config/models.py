@@ -747,7 +747,7 @@ class Config(BaseModel):
             if isinstance(value, FieldConfig | dict)
         }
         # 部分旧版本尚未加入以下来源。如果字段仍引用它们，说明用户主动关闭了站点。
-        additions = {Website.JAVCODEWIKI, Website.AVWHO, Website.VOICEAVI, Website.JAVDATABASE}
+        additions = {Website.KOYOICHI, Website.JAVCODEWIKI, Website.AVWHO, Website.VOICEAVI, Website.JAVDATABASE}
         missing: set[Website] = set()
         for name, default in DEFAULT_SITE_GROUPS.items():
             if name not in data:

@@ -521,6 +521,7 @@ class Website(Enum):
     MYWIFE = "mywife"
     PRESTIGE = "prestige"
     THEPORNDB = "theporndb"
+    KOYOICHI = "koyoichi"
     VOICEAVI = "voiceavi"
     XCITY = "xcity"
 

@@ -23,6 +23,7 @@ from mdcx.number import get_file_number
         ("T38-069", Website.JAVDATABASE, Fields.TITLE, "Fallback"),
         ("SNOS-157", Website.JAV321, Fields.SCORE, "8.5"),
         ("OAE-320", Website.VOICEAVI, Fields.OUTLINE, "Summary"),
+        ("OAE-320", Website.KOYOICHI, Fields.OUTLINE, "Summary"),
         ("SNOS-157", Website.IQQTV, Fields.TAGS, ["标签"]),
         ("SNOS-157", Website.IQQTV, Fields.OUTLINE, "简介"),
         ("SNOS-157", Website.OFFICIAL, Fields.OUTLINE, "Original"),

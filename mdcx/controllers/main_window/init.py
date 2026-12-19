@@ -105,7 +105,7 @@ def Init_Ui(self: "MyMAinWindow"):
     self.Ui.pushButton_scraper_failed_list.hide()
     self.Ui.pushButton_save_failed_list.hide()
     self.Ui.comboBox_custom_website.addItems(ManualConfig.SUPPORTED_WEBSITES)
-    for site in ("javcodewiki", "voiceavi", "javdatabase", "avwho"):
+    for site in ("javcodewiki", "voiceavi", "koyoichi", "javdatabase", "avwho"):
         if self.Ui.comboBox_website_all.findText(site) < 0:
             self.Ui.comboBox_website_all.addItem(site)
     # self.Ui.textBrowser_log_main.document().setMaximumBlockCount(100000)     # 限制日志页最大行数rowCount
