@@ -1,5 +1,27 @@
 # 刮削网站状态记录
 
+## 2026-12-19 迁移前复查
+
+使用项目 HTTP 客户端和默认配置检查 42 个站点入口。按站点挑选历史样本，另用 OAE-320、T38-069 交叉检查部分来源。未登录，未提供 API 密钥，未验证图片下载。返回有效字段指至少一个样本能解析出标题、演员或简介。部分站点会沿用输入番号，仍需核对作品身份。不同网络和账号的结果可能不同。
+
+| 结果 | 来源 | 样本及限制 |
+| --- | --- | --- |
+| 有返回 | JavBus、JavCodeWiki | OAE-320、T38-069 均命中。后者分别得到 1、3 位演员，JavCodeWiki 仅补演员 |
+| 有返回 | AvWho、VoiceAVI | OAE-320 分别得到标题和演员、100 字符简介。T38-069 未命中 |
+| 有返回 | Fantastica、FC2、HSCangKu、Dahlia | 分别为 FAKWM-064、FC2-1723984、IDG5401、DLDSS-177 |
+| 部分可用 | IQQTV、Jav321、Official | 均命中 SNOS-157。IQQTV 未命中 OAE-320，Jav321 搜索未命中 T38-069，Official 仅确认 S1 分支 |
+| 部分可用 | Getchu、Getchu_DMM | DLID4024984 共用 DL 分支，普通商品 ACMDP-1005 返回 403 |
+| 部分可用 | XCITY | MXGS563 命中并返回简介，SNOS-157 未匹配。原有默认禁用状态保留 |
+| HTTP 403 | AirAV、AirAV_CC、AVSex、FC2Hub、FC2PPVDB、FreeJavBT、JavDay、JavDatabase、JavDB、LuluBar、MadouQu、7MMTV、MGStage、Prestige | 14 个入口的样本请求被拒绝，含 JavDB 和 JavDatabase 的两个用户样本，无法判断解析器是否正常 |
+| 访问受限 | DMM、GIGA、ThePornDB | 分别为地区限制、302 跳转、需要 API 密钥 |
+| 域名异常 | CNMDB、HDouban、MDTV、AVSox | cnmdb.net 为域名停放页，HDouban 主页和 API 域名解析失败，MDTV 超时，AVSox 请求返回 503 |
+| 未获得有效内容 | CableAV、FC2Club、Love6、Faleno | 前两者首页只有加载占位内容，Love6 两组搜索返回 404，Faleno 两个样本未匹配且直接请求遇到 403 |
+| 代码或解析异常 | JavLibrary、Mywife、KIN8 | JavLibrary 在发请求前访问已移除的 title_language，另测页面返回 403。Mywife 两个样本索引越界。KIN8-3681 页面有标题但未提取到 |
+
+合计 14 个入口有返回，28 个入口本轮未验证成功。两个 Getchu 入口按配置分别计数。未据此删除来源或启用已禁用的站点。
+
+## 历史检查
+
 > 检查时间：2026-07-29（Asia/Shanghai）  
 > 检查样本：`SNOS-157`  
 > 说明：本记录区分“网站失效”“爬虫解析失效”“当前网络被拦截”和“仅未收录该番号”，避免把所有刮削失败都当成网站下线。
