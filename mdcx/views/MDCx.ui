@@ -12791,6 +12791,9 @@
                             </item>
                             <item>
                               <widget class="QCheckBox" name="checkBox_youdao">
+                                <property name="toolTip">
+                                  <string>有道智云需要设置环境变量 YOUDAO_APP_KEY 和 YOUDAO_APP_SECRET，重启后生效</string>
+                                </property>
                                 <property name="minimumSize">
                                   <size>
                                     <width>93</width>
@@ -12829,7 +12832,7 @@
                               <string notr="true">color: rgb(8, 128, 128);</string>
                             </property>
                             <property name="text">
-                              <string>当勾选多个时，将随机使用所勾选的其中任一翻译引擎，可降低被封几率</string>
+                              <string>按配置顺序尝试，后续引擎仅补译未完成的标题或简介</string>
                             </property>
                           </widget>
                         </item>

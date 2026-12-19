@@ -1,5 +1,3 @@
-import asyncio
-import random
 import re
 import time
 import traceback
@@ -271,50 +269,41 @@ async def translate_title_outline(json_data: CrawlersResult, cd_part: str, movie
                 LogBuffer.log().write(f"\n 🆈 Yesjav title done!({get_used_time(start_time)}s)")
 
         # 使用json_data数据
-        if not movie_title and title_translate and title_is_jp:
+        if title_translate and is_japanese(json_data.title):
             trans_title = json_data.title
 
     # 处理outline
     if json_data.outline and outline_language != Language.JP and outline_translate and is_japanese(json_data.outline):
         trans_outline = json_data.outline
 
-    # 翻译
-    if manager.config.translate_config.translate_by and (
-        (trans_title and title_translate) or (trans_outline and outline_translate)
-    ):
+    # 按配置顺序补译，已经成功的字段不会再发给下一个服务。
+    engines = {
+        Translator.YOUDAO: youdao_translate,
+        Translator.GOOGLE: google_translate,
+        Translator.DEEPL: deepl_translate,
+        Translator.LLM: llm_translate,
+    }
+    for each in dict.fromkeys(translate_by):
+        if not (trans_title or trans_outline):
+            break
         start_time = time.time()
-        translate_by_list = manager.config.translate_config.translate_by.copy()
-        if not cd_part:
-            random.shuffle(translate_by_list)
-
-        async def _task(each: Translator):
-            if each == Translator.YOUDAO:  # 使用有道翻译
-                t, o, r = await youdao_translate(trans_title, trans_outline)
-            elif each == Translator.LLM:  # 使用 llm 翻译
-                t, o, r = await llm_translate(trans_title, trans_outline)
-            elif each == Translator.DEEPL:  # 使用deepl翻译
-                t, o, r = await deepl_translate(trans_title, trans_outline, "JA")
-            else:  # 使用 google 翻译
-                t, o, r = await google_translate(trans_title, trans_outline)
-            if r:
-                LogBuffer.log().write(
-                    f"\n 🔴 Translation failed!({each.capitalize()})({get_used_time(start_time)}s) Error: {r}"
-                )
-            else:
-                if t:
-                    json_data.title = t
-                if o:
-                    json_data.outline = o
-                LogBuffer.log().write(f"\n 🍀 Translation done!({each.capitalize()})({get_used_time(start_time)}s)")
-                json_data.outline_from = each
-                return "break"
-
-        res = await asyncio.gather(*[_task(each) for each in translate_by_list])
-        for r in res:
-            if r == "break":
-                break
+        try:
+            title, outline, error = await engines[each](trans_title, trans_outline)
+        except Exception as exc:
+            title, outline, error = "", "", type(exc).__name__
+        if trans_title and title and title.strip() and title != trans_title:
+            json_data.title = title.strip()
+            trans_title = ""
+        if trans_outline and outline and outline.strip() and outline != trans_outline:
+            json_data.outline = outline.strip()
+            json_data.outline_from = each
+            trans_outline = ""
+        if trans_title or trans_outline:
+            LogBuffer.log().write(f"\n 🟠 {each.value} 翻译未完成 ({error or '无有效译文'})")
         else:
-            LogBuffer.log().write(f"\n 🔴 Translation failed! {translate_by} 不可用！({get_used_time(start_time)}s)")
+            LogBuffer.log().write(f"\n 🍀 Translation done!({each.value})({get_used_time(start_time)}s)")
+    if translate_by and (trans_title or trans_outline):
+        LogBuffer.log().write("\n 🔴 翻译服务均未完成，保留未翻译字段的原文")
 
     # 简繁转换
     if title_language == "zh_cn":
