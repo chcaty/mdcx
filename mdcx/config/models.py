@@ -303,6 +303,7 @@ class Config(BaseModel):
             Website.IQQTV,
             Website.AVSEX,
             Website.AVWHO,
+            Website.JAVDATABASE,
             Website.VOICEAVI,
             Website.DMM,
             Website.FALENO,
@@ -385,6 +386,7 @@ class Config(BaseModel):
                     Website.JAVDB,
                     Website.OFFICIAL,
                     Website.THEPORNDB,
+                    Website.JAVDATABASE,
                 ],
                 language=Language.JP,
             ),
@@ -430,11 +432,19 @@ class Config(BaseModel):
                     Website.OFFICIAL,
                     Website.DMM,
                     Website.THEPORNDB,
+                    Website.JAVDATABASE,
                 ],
                 language=Language.JP,
             ),
             CrawlerResultFields.ALL_ACTORS: FieldConfig(
-                site_prority=[Website.JAVDB, Website.JAVCODEWIKI, Website.JAVBUS, Website.AVWHO, Website.THEPORNDB],
+                site_prority=[
+                    Website.JAVDB,
+                    Website.JAVCODEWIKI,
+                    Website.JAVBUS,
+                    Website.AVWHO,
+                    Website.THEPORNDB,
+                    Website.JAVDATABASE,
+                ],
                 language=Language.JP,
             ),
             CrawlerResultFields.TAGS: FieldConfig(
@@ -465,6 +475,7 @@ class Config(BaseModel):
                     Website.AVWHO,
                     Website.JAVDB,
                     Website.THEPORNDB,
+                    Website.JAVDATABASE,
                 ],
                 language=Language.JP,
             ),
@@ -493,6 +504,7 @@ class Config(BaseModel):
                     Website.OFFICIAL,
                     Website.JAVDB,
                     Website.THEPORNDB,
+                    Website.JAVDATABASE,
                 ]
             ),
             CrawlerResultFields.RUNTIME: FieldConfig(
@@ -504,6 +516,7 @@ class Config(BaseModel):
                     Website.OFFICIAL,
                     Website.JAVDB,
                     Website.THEPORNDB,
+                    Website.JAVDATABASE,
                 ]
             ),
             CrawlerResultFields.SCORE: FieldConfig(
@@ -910,7 +923,7 @@ class Config(BaseModel):
         if not fields or "website_youma" not in data:
             return
         sites = set(Config.parse_sites(data["website_youma"]))
-        additions = {Website.JAVCODEWIKI, Website.AVWHO, Website.VOICEAVI} - sites
+        additions = {Website.JAVCODEWIKI, Website.AVWHO, Website.VOICEAVI, Website.JAVDATABASE} - sites
         if not additions:
             return
         defaults = Config()

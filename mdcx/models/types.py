@@ -304,6 +304,8 @@ class CrawlerResult(BaseCrawlerResult):
     image_cut: str  # 图片裁剪方式
     source: str  # 数据来源（爬虫名称）
     external_id: str
+    fanza_id: str = ""
+    actor_thumbs: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def empty(cls) -> "CrawlerResult":
@@ -363,6 +365,7 @@ class CrawlersResult(BaseCrawlerResult):
     letters: str  # 番号字母部分, 理论上 get_file_info 函数会返回这个字段
 
     actor_thumbs: dict[str, str] = field(default_factory=dict)
+    fanza_id: str = ""
 
     @classmethod
     def empty(cls) -> "CrawlersResult":

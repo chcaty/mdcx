@@ -44,6 +44,7 @@ from .base import get_crawler, register_crawler
 from .base.compat import get_v1_crawler, register_v1_crawler
 from .dmm_new import DmmCrawler
 from .javcodewiki import JavCodeWikiCrawler
+from .javdatabase import JavDatabaseCrawler
 from .javdb_new import JavdbCrawler
 from .voiceavi import VoiceAviCrawler
 
@@ -91,6 +92,7 @@ register_crawler(AvWhoCrawler)
 register_crawler(DmmCrawler)
 register_crawler(JavCodeWikiCrawler)
 register_crawler(JavdbCrawler)
+register_crawler(JavDatabaseCrawler)
 register_crawler(VoiceAviCrawler)
 for site, func in CRAWLER_FUNCS:
     register_v1_crawler(site, func)

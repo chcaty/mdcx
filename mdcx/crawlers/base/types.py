@@ -67,6 +67,8 @@ class CrawlerData:
     mosaic: FieldValue = NOT_SUPPORT
     external_id: FieldValue = NOT_SUPPORT
     source: FieldValue = NOT_SUPPORT
+    fanza_id: FieldValue = NOT_SUPPORT
+    actor_thumbs: FieldValue[dict[str, str]] = NOT_SUPPORT
 
     def to_result(self) -> "CrawlerResult":
         return update_valid(CrawlerResult.empty(), self, is_valid)

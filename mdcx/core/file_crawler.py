@@ -242,6 +242,11 @@ class FileScraper:
 
         # 需尽力收集的字段
         for data in all_res.values():
+            if data.fanza_id and not reduced.fanza_id:
+                reduced.fanza_id = data.fanza_id
+                reduced.external_ids[Website(data.source)] = data.external_id
+            for name, url in data.actor_thumbs.items():
+                reduced.actor_thumbs.setdefault(name, url)
             # 记录所有来源的 thumb url 以便后续下载
             if data.thumb:
                 reduced.thumb_list.append((data.source, data.thumb))

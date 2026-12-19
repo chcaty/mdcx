@@ -208,8 +208,9 @@ async def write_nfo(
         if NfoInclude.ACTOR in nfo_include_new:
             if not actors:
                 actors = [manager.config.actor_no_name]
-            thumbs = data.actor_thumbs.copy()
-            if EmbyAction.ACTOR_PHOTO_NET in manager.config.emby_on and manager.config.main_mode != 4:
+            online = EmbyAction.ACTOR_PHOTO_NET in manager.config.emby_on
+            thumbs = data.actor_thumbs.copy() if online or manager.config.main_mode == 4 else {}
+            if online and manager.config.main_mode != 4:
                 missing = [name for name in actors if name not in thumbs]
                 if missing:
                     try:
@@ -311,6 +312,8 @@ async def write_nfo(
             print("  <trailer>" + rep(trailer) + "</trailer>", file=code)
 
         # external id
+        if data.fanza_id:
+            print(f'  <uniqueid type="fanza">{rep(data.fanza_id)}</uniqueid>', file=code)
         for site, u in data.external_ids.items():
             if u:
                 safe_id = rep(str(u))
@@ -503,6 +506,7 @@ async def get_nfo_data(file_path: Path, movie_number: str) -> tuple[CrawlersResu
             json_data.actor_amazon = actor.split(",")
     json_data.number = number
     json_data.letters = letters
+    json_data.fanza_id = xml_nfo.xpath('normalize-space(//uniqueid[@type="fanza"])')
     json_data.actor = actor
     json_data.all_actor = actor
     json_data.outline = outline

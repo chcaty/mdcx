@@ -28,3 +28,5 @@ class CrawlerResultFields(StrEnum):
     IMAGE_CUT = "image_cut"
     SOURCE = "source"
     EXTERNAL_ID = "external_id"
+    FANZA_ID = "fanza_id"
+    ACTOR_THUMBS = "actor_thumbs"
