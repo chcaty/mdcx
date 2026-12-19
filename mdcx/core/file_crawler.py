@@ -1,10 +1,12 @@
 import asyncio
 import os
 import re
+from collections import defaultdict
 from dataclasses import replace
 from itertools import chain
 from typing import TYPE_CHECKING
 
+from aiolimiter import AsyncLimiter
 from patchright.async_api import Error as PatchrightError
 
 from ..config.models import Language, Website
@@ -13,7 +15,7 @@ from ..manual import ManualConfig
 from ..models.enums import FileMode
 from ..models.flags import Flags
 from ..models.log_buffer import LogBuffer
-from ..models.types import CrawlerInput, CrawlerResponse, CrawlerResult, CrawlersResult, CrawlTask
+from ..models.types import CrawlerDebugInfo, CrawlerInput, CrawlerResponse, CrawlerResult, CrawlersResult, CrawlTask
 from ..number import is_uncensored
 from ..utils.dataclass import update
 
@@ -21,6 +23,14 @@ if TYPE_CHECKING:
     from ..config.models import Config
     from ..crawler import CrawlerProviderProtocol
 
+
+type SourceKey = tuple[Website, Language]
+type Attempts = list[tuple[SourceKey, CrawlerResponse]]
+
+# 单片并行补字段，批次内再按站点控制并发和启动频率。底层 HTTP 域名限速仍生效。
+_MAX_SITES_PER_MOVIE = 4
+_MAX_MOVIES_PER_SITE = 3
+_SITE_INTERVAL = 0.25
 
 MULTI_LANGUAGE_WEBSITES = [  # 支持多语言, language 参数有意义
     Website.AIRAV_CC,
@@ -116,6 +126,8 @@ class FileScraper:
     def __init__(self, config: "Config", crawler_provider: "CrawlerProviderProtocol"):
         self.config = config
         self.crawler_provider = crawler_provider
+        self._slots = defaultdict(lambda: asyncio.Semaphore(_MAX_MOVIES_PER_SITE))
+        self._rates = defaultdict(lambda: AsyncLimiter(1, _SITE_INTERVAL))
 
     async def _call_crawler(
         self, task_input: CrawlerInput, website: Website, timeout: float | None = 30
@@ -135,13 +147,64 @@ class FileScraper:
 
         # 259LUXU-1111， mgstage 和 avsex 之外使用 LUXU-1111（素人番号时，short_number有值，不带前缀数字；反之，short_number为空)
 
-        c = await self.crawler_provider.get(website)
+        # 排队时间不计入单站请求超时，且不会占用其他站点的配额。
+        async with self._slots[website]:
+            await self._rates[website].acquire()
+            crawler = await self.crawler_provider.get(website)
+            if os.getenv("DEBUG"):
+                timeout = None
+            return await asyncio.wait_for(crawler.run(task_input.for_site(website)), timeout=timeout)
 
-        # 对爬虫函数调用添加超时限制, 超时异常由调用者处理
-        if os.getenv("DEBUG"):
-            timeout = None
-        r = await asyncio.wait_for(c.run(task_input.for_site(website)), timeout=timeout)
-        return r
+    async def _fetch_fields(
+        self, task_input: CrawlerInput, plan: dict[CrawlerResultFields, tuple[list[Website], Language]]
+    ) -> dict[CrawlerResultFields, Attempts]:
+        """字段之间并行，字段内严格按顺序回退。相同站点和语言共享一次请求，包括失败结果。"""
+        slots = asyncio.Semaphore(_MAX_SITES_PER_MOVIE)
+        requests: dict[SourceKey, asyncio.Task[CrawlerResponse]] = {}
+        fields: dict[CrawlerResultFields, asyncio.Task[Attempts]] = {}
+
+        async def fetch(site: Website, language: Language) -> CrawlerResponse:
+            request = replace(task_input, language=language, org_language=language)
+            try:
+                async with slots:
+                    return await self._call_crawler(request, site)
+            except Exception as exc:
+                return CrawlerResponse(debug_info=CrawlerDebugInfo(error=exc))
+
+        async def resolve(field: CrawlerResultFields) -> Attempts:
+            sites, language = plan[field]
+            attempts: Attempts = []
+            for site in sites:
+                effective = language
+                if site not in MULTI_LANGUAGE_WEBSITES:
+                    effective = Language.UNDEFINED
+                elif language == Language.UNDEFINED:
+                    # 沿用旧规则，按字段顺序复用首个成功的语言，避免受网络返回顺序影响。
+                    effective = Language.JP
+                    for earlier, job in fields.items():
+                        if earlier == field:
+                            break
+                        if site not in plan[earlier][0]:
+                            continue
+                        previous = next((key for key, r in await job if key[0] == site and r.data is not None), None)
+                        if previous:
+                            effective = previous[1]
+                            break
+
+                key = (site, effective)
+                if key not in requests:
+                    requested = effective if site in MULTI_LANGUAGE_WEBSITES else language
+                    requests[key] = group.create_task(fetch(site, requested))
+                response = await requests[key]
+                attempts.append((key, response))
+                if response.data is not None and getattr(response.data, field.value, None):
+                    break
+            return attempts
+
+        async with asyncio.TaskGroup() as group:
+            for field in plan:
+                fields[field] = group.create_task(resolve(field))
+        return {field: job.result() for field, job in fields.items()}
 
     async def _call_crawlers(self, task_input: CrawlerInput, type_sites: set[Website]) -> CrawlersResult | None:
         """
@@ -155,67 +218,36 @@ class FileScraper:
         if not number.startswith("FA"):
             type_sites = type_sites - {Website.FANTASTICA}
 
-        all_res: dict[tuple[Website, Language], CrawlerResult] = {}
-        failed: dict[tuple[Website, Language], str] = {}
-        reduced = CrawlersResult.empty()
-        req_info: list[str] = []  # 请求信息列表
-
-        # 按字段分别处理，每个字段按优先级尝试获取
+        plan = {}
         for field in ManualConfig.REDUCED_FIELDS:
-            # 获取该字段的优先级列表
-            f_config = self.config.get_field_config(field)
-            f_sites = [s for s in f_config.site_prority if s in type_sites]
-            f_lang = f_config.language
+            config = self.config.get_field_config(field)
+            plan[field] = ([s for s in config.site_prority if s in type_sites], config.language)
+        results = await self._fetch_fields(task_input, plan)
+        all_res: dict[SourceKey, CrawlerResult] = {}
+        failed: dict[SourceKey, str] = {}
+        reduced = CrawlersResult.empty()
+        req_info: list[str] = []
 
+        # 合并和日志始终按配置顺序，避免较快的低优先级来源抢占字段或头像。
+        for field, attempts in results.items():
             reduced.field_log += (
                 f"\n\n    📌 {field} \n    ====================================\n"
-                f"    🌐 优先级设置: {' -> '.join(s.value for s in f_sites)}"
+                f"    🌐 优先级设置: {' -> '.join(s.value for s in plan[field][0])}"
             )
-
-            # 按优先级依次尝试获取字段值
-            for site in f_sites:
-                # 检查是否已经请求过该网站
-                key = (site, f_lang)
-
-                # 如果网站不支持多语言, 则使用 UNDEFINED
-                if site not in MULTI_LANGUAGE_WEBSITES:
-                    key = (site, Language.UNDEFINED)
-                elif f_lang == Language.UNDEFINED and key not in all_res:
-                    # 未指定语言时实际请求日文，复用同一份请求或失败记录。
-                    key = (site, Language.JP)
-
-                # 如果已有该网站数据，直接使用
-                if key in all_res:
-                    site_data = all_res[key]
-                elif key in failed:
-                    # 不再请求已失败的网站
+            for key, response in attempts:
+                site = key[0]
+                if key in failed:
                     reduced.field_log += f"\n    🔴 {site:<15} (已失败, 跳过)"
                     continue
-                else:
-                    # 如果网站数据尚未请求，则进行请求
-                    try:
-                        task_input.language = f_lang
-                        task_input.org_language = f_lang
-                        # 多语言网站, 指定一个默认语言
-                        if site in MULTI_LANGUAGE_WEBSITES and f_lang == Language.UNDEFINED:
-                            task_input.language = Language.JP
-                            task_input.org_language = Language.JP
-                        web_data = await self._call_crawler(task_input, site)
-                        req_info.append(f"{sprint_source(*key)} ({web_data.debug_info.execution_time:.2f}s)")
-                        if web_data.data is None:
-                            if e := web_data.debug_info.error:
-                                raise e
-                            raise ValueError("返回了空数据")
-                        site_data = web_data.data
-                        # 处理并保存结果
-                        all_res[key] = web_data.data
-                        # 多语言网站, 如果 undefined 尚不存在, 也使用当前语言数据
-                        if site in MULTI_LANGUAGE_WEBSITES and (site, Language.UNDEFINED) not in all_res:
-                            all_res[(site, Language.UNDEFINED)] = web_data.data
-                    except Exception as e:
-                        failed[key] = _failure_reason(e)
-                        reduced.field_log += f"\n    🔴 {site:<15} (失败: {failed[key]})"
-                        continue
+                if key not in all_res:
+                    req_info.append(f"{sprint_source(*key)} ({response.debug_info.execution_time:.2f}s)")
+                site_data = response.data
+                if site_data is None:
+                    error = response.debug_info.error
+                    failed[key] = _failure_reason(error) if error else "返回了空数据"
+                    reduced.field_log += f"\n    🔴 {site:<15} (失败: {failed[key]})"
+                    continue
+                all_res[key] = site_data
 
                 # 检查字段数据
                 if not getattr(site_data, field.value, None):

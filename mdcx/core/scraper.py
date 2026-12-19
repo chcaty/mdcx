@@ -70,6 +70,7 @@ class StopScrape(Exception): ...
 class Scraper:
     def __init__(self, crawler_provider: "CrawlerProviderProtocol"):
         self.crawler_provider = crawler_provider
+        self.file_scraper = FileScraper(manager.config, crawler_provider)
         self.actor_thumbs = ActorThumbs()
 
     async def run(self, file_mode: FileMode, movie_list: list[Path] | None) -> None:
@@ -566,8 +567,7 @@ class Scraper:
             # ========================= call crawlers =========================
             # res = await crawl(file_info.crawl_task(), file_mode)
 
-            scraper = FileScraper(manager.config, self.crawler_provider)
-            res = await scraper.run(file_info.crawl_task(), file_mode)
+            res = await self.file_scraper.run(file_info.crawl_task(), file_mode)
             if res is None:
                 return None, None
             # 处理 FileInfo 和 CrawlersResult 的共同字段, 即 number/mosaic/letters
