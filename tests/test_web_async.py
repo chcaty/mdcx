@@ -36,3 +36,30 @@ async def test_retry_transient_read_errors(monkeypatch, method, first_response, 
             assert response is None and error
     finally:
         await client.curl_session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status, headers, body, expected",
+    [
+        (403, {"cf-mitigated": "challenge"}, "secret", "安全验证"),
+        (403, {"server": "cloudflare"}, "Error <span>1005</span> secret", "1005"),
+        (403, {"server": "CloudFront"}, "Request blocked. secret", "CloudFront"),
+        (403, {"server": "CloudFront"}, "Sorry! This sites not available in your region. secret", "地区不可用"),
+        (403, {}, "secret", "站点拒绝访问"),
+        (200, {}, "<title>Just a moment...</title><script>window._cf_chl_opt = {secret:1}</script>", "安全验证"),
+    ],
+)
+async def test_denial_cause_without_page_content(monkeypatch, status, headers, body, expected):
+    client = AsyncWebClient(timeout=1, retry=3)
+    response = Mock(status_code=status, headers=headers, content=body.encode(), text=body)
+    request = AsyncMock(return_value=response)
+    monkeypatch.setattr(client.curl_session, "request", request)
+    try:
+        text, error = await client.get_text("https://example.org/")
+        assert text is None and expected in error and "secret" not in error
+        if status == 403:
+            assert "HTTP 403" in error
+        request.assert_awaited_once()
+    finally:
+        await client.curl_session.close()

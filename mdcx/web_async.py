@@ -1,5 +1,6 @@
 import asyncio
 import random
+import re
 from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
@@ -25,6 +26,27 @@ _TRANSIENT_ERRORS = {
     CurlECode.HTTP2,
     CurlECode.HTTP2_STREAM,
 }
+
+
+def is_verification_page(html: str) -> bool:
+    """只识别整页验证，普通作品页也可能加载 Cloudflare 脚本。"""
+    return "window._cf_chl_opt" in html or (
+        "/cdn-cgi/challenge-platform/" in html
+        and bool(re.search(r"<title[^>]*>\s*(?:Just a moment|请稍候|請稍候)", html, re.I))
+    )
+
+
+def forbidden_reason(html: str, server: str = "", *, challenge: bool = False) -> str:
+    """只返回分类，不把验证页、请求标识或地址等响应内容写入日志。"""
+    if challenge or is_verification_page(html):
+        return "Cloudflare 安全验证未完成"
+    if "not available in your region" in html.lower() or "お住まいの地域からはご利用になれません" in html:
+        return "该站点在当前地区不可用"
+    if "cloudflare" in server.lower() and re.search(r"\b1005\b", html):
+        return "Cloudflare 1005，站点拒绝当前网络访问"
+    if "cloudfront" in server.lower() and "Request blocked" in html:
+        return "CloudFront 拒绝访问"
+    return "站点拒绝访问"
 
 
 class AsyncWebLimiters:
@@ -142,6 +164,15 @@ class AsyncWebClient:
                     # 检查响应状态
                     if resp.status_code >= 300 and not (resp.status_code == 302 and resp.headers.get("Location")):
                         error_msg = f"HTTP {resp.status_code}"
+                        if resp.status_code == 403:
+                            body = resp.content if not stream else b""
+                            html = body[:16384].decode("utf-8", "ignore") if isinstance(body, bytes) else ""
+                            reason = forbidden_reason(
+                                html,
+                                str(resp.headers.get("server", "")),
+                                challenge=resp.headers.get("cf-mitigated") == "challenge",
+                            )
+                            error_msg += f"（{reason}）"
                         retry = resp.status_code in (
                             408,  # Request Timeout
                             429,  # Too Many Requests
@@ -187,7 +218,10 @@ class AsyncWebClient:
             return None, error
         try:
             resp.encoding = encoding
-            return resp.text, error
+            text = resp.text
+            if is_verification_page(text):
+                return None, f"GET {url} 失败: Cloudflare 安全验证未完成"
+            return text, error
         except Exception as e:
             return None, f"文本解析失败: {str(e)}"
 
