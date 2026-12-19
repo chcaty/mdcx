@@ -31,6 +31,13 @@ from .enums import (
     Translator,
     Website,
 )
+from .sources import (
+    DEFAULT_FIELD_LANGUAGES,
+    DEFAULT_FIELD_SITES,
+    DEFAULT_SITE_GROUPS,
+    PREVIOUS_FIELD_SITES,
+    PREVIOUS_SITE_GROUPS,
+)
 from .ui_schema import ServerPathDirectory, extract_ui_schema_recursive
 
 # Keep the exclusion list and the reason together so broken providers are not
@@ -38,7 +45,6 @@ from .ui_schema import ServerPathDirectory, extract_ui_schema_recursive
 DISABLED_CRAWLER_REASONS: dict[Website, str] = {
     Website.AVSOX: "dynamic domain lookup and page parser are no longer reliable",
     Website.CABLEAV: "search endpoint and page parser are no longer reliable",
-    Website.XCITY: "current site markup is incompatible with the legacy parser",
 }
 
 
@@ -298,74 +304,27 @@ class Config(BaseModel):
     # fallbacks below.
     website_single: Website = Field(default=Website.JAVBUS, title="单个网站")  # todo 移除
     website_youma: set[Website] = Field(
-        default_factory=lambda: {
-            Website.OFFICIAL,
-            Website.IQQTV,
-            Website.AVSEX,
-            Website.AVWHO,
-            Website.JAVDATABASE,
-            Website.VOICEAVI,
-            Website.DMM,
-            Website.FALENO,
-            Website.FANTASTICA,
-            Website.GIGA,
-            Website.JAV321,
-            Website.JAVBUS,
-            Website.JAVCODEWIKI,
-            Website.JAVDAY,
-            Website.JAVDB,
-            Website.LOVE6,
-            Website.LULUBAR,
-            Website.MGSTAGE,
-            Website.MYWIFE,
-            Website.PRESTIGE,
-        },
+        default_factory=lambda: DEFAULT_SITE_GROUPS["website_youma"].copy(),
         title="有码网站源",
     )
     website_wuma: set[Website] = Field(
-        default_factory=lambda: {
-            Website.IQQTV,
-            Website.JAVBUS,
-            Website.FREEJAVBT,
-            Website.JAV321,
-            Website.MMTV,
-            Website.HDOUBAN,
-            Website.JAVDB,
-            Website.AIRAV,
-        },
+        default_factory=lambda: DEFAULT_SITE_GROUPS["website_wuma"].copy(),
         title="无码网站源",
     )
     website_suren: set[Website] = Field(
-        default_factory=lambda: {
-            Website.MGSTAGE,
-            Website.AVSEX,
-            Website.JAV321,
-            Website.FREEJAVBT,
-            Website.MMTV,
-            Website.JAVBUS,
-            Website.JAVDB,
-        },
+        default_factory=lambda: DEFAULT_SITE_GROUPS["website_suren"].copy(),
         title="素人网站源",
     )
     website_fc2: set[Website] = Field(
-        default_factory=lambda: {
-            Website.FC2,
-            Website.FC2CLUB,
-            Website.FC2HUB,
-            Website.FREEJAVBT,
-            Website.MMTV,
-            Website.HDOUBAN,
-            Website.JAVDB,
-            Website.AIRAV,
-        },
+        default_factory=lambda: DEFAULT_SITE_GROUPS["website_fc2"].copy(),
         title="FC2网站源",
     )
     website_oumei: set[Website] = Field(
-        default_factory=lambda: {Website.THEPORNDB, Website.JAVDB, Website.JAVBUS, Website.HDOUBAN},
+        default_factory=lambda: DEFAULT_SITE_GROUPS["website_oumei"].copy(),
         title="欧美网站源",
     )
     website_guochan: set[Website] = Field(
-        default_factory=lambda: {Website.MADOUQU, Website.MDTV, Website.HDOUBAN, Website.CNMDB, Website.JAVDAY},
+        default_factory=lambda: DEFAULT_SITE_GROUPS["website_guochan"].copy(),
         title="国产网站源",
     )
 
@@ -378,151 +337,8 @@ class Config(BaseModel):
 
     field_configs: dict[CrawlerResultFields, FieldConfig] = Field(
         default_factory=lambda: {
-            CrawlerResultFields.TITLE: FieldConfig(
-                site_prority=[
-                    Website.JAVBUS,
-                    Website.AVWHO,
-                    Website.DMM,
-                    Website.JAVDB,
-                    Website.OFFICIAL,
-                    Website.THEPORNDB,
-                    Website.JAVDATABASE,
-                ],
-                language=Language.JP,
-            ),
-            CrawlerResultFields.ORIGINALTITLE: FieldConfig(
-                site_prority=[
-                    Website.JAVBUS,
-                    Website.AVWHO,
-                    Website.DMM,
-                    Website.JAVDB,
-                    Website.OFFICIAL,
-                    Website.THEPORNDB,
-                ],
-            ),
-            CrawlerResultFields.OUTLINE: FieldConfig(
-                site_prority=[
-                    Website.AVWHO,
-                    Website.VOICEAVI,
-                    Website.DMM,
-                    Website.OFFICIAL,
-                    Website.JAVBUS,
-                    Website.JAVDB,
-                    Website.THEPORNDB,
-                ],
-                language=Language.JP,
-            ),
-            CrawlerResultFields.ORIGINALPLOT: FieldConfig(
-                site_prority=[
-                    Website.AVWHO,
-                    Website.VOICEAVI,
-                    Website.DMM,
-                    Website.OFFICIAL,
-                    Website.JAVBUS,
-                    Website.JAVDB,
-                    Website.THEPORNDB,
-                ],
-            ),
-            CrawlerResultFields.ACTORS: FieldConfig(
-                site_prority=[
-                    Website.JAVDB,
-                    Website.JAVCODEWIKI,
-                    Website.JAVBUS,
-                    Website.AVWHO,
-                    Website.OFFICIAL,
-                    Website.DMM,
-                    Website.THEPORNDB,
-                    Website.JAVDATABASE,
-                ],
-                language=Language.JP,
-            ),
-            CrawlerResultFields.ALL_ACTORS: FieldConfig(
-                site_prority=[
-                    Website.JAVDB,
-                    Website.JAVCODEWIKI,
-                    Website.JAVBUS,
-                    Website.AVWHO,
-                    Website.THEPORNDB,
-                    Website.JAVDATABASE,
-                ],
-                language=Language.JP,
-            ),
-            CrawlerResultFields.TAGS: FieldConfig(
-                site_prority=[Website.JAVBUS, Website.OFFICIAL, Website.DMM, Website.JAVDB, Website.THEPORNDB],
-                language=Language.ZH_CN,
-            ),
-            CrawlerResultFields.DIRECTORS: FieldConfig(
-                site_prority=[
-                    Website.JAVBUS,
-                    Website.OFFICIAL,
-                    Website.DMM,
-                    Website.JAVDB,
-                    Website.AVWHO,
-                    Website.THEPORNDB,
-                ],
-                language=Language.JP,
-            ),
-            CrawlerResultFields.SERIES: FieldConfig(
-                site_prority=[Website.JAVBUS, Website.OFFICIAL, Website.DMM, Website.JAVDB, Website.THEPORNDB],
-                language=Language.JP,
-            ),
-            CrawlerResultFields.STUDIO: FieldConfig(
-                site_prority=[
-                    Website.JAVBUS,
-                    Website.JAVCODEWIKI,
-                    Website.OFFICIAL,
-                    Website.DMM,
-                    Website.AVWHO,
-                    Website.JAVDB,
-                    Website.THEPORNDB,
-                    Website.JAVDATABASE,
-                ],
-                language=Language.JP,
-            ),
-            CrawlerResultFields.PUBLISHER: FieldConfig(
-                site_prority=[Website.JAVBUS, Website.OFFICIAL, Website.DMM, Website.JAVDB, Website.THEPORNDB],
-                language=Language.JP,
-            ),
-            CrawlerResultFields.THUMB: FieldConfig(
-                site_prority=[Website.JAVBUS, Website.AVWHO, Website.DMM, Website.THEPORNDB, Website.JAVDB]
-            ),
-            CrawlerResultFields.POSTER: FieldConfig(
-                site_prority=[Website.JAVBUS, Website.AVWHO, Website.DMM, Website.THEPORNDB, Website.JAVDB]
-            ),
-            CrawlerResultFields.EXTRAFANART: FieldConfig(
-                site_prority=[Website.JAVBUS, Website.DMM, Website.THEPORNDB, Website.JAVDB]
-            ),
-            CrawlerResultFields.TRAILER: FieldConfig(
-                site_prority=[Website.JAVBUS, Website.OFFICIAL, Website.DMM, Website.JAVDB, Website.THEPORNDB]
-            ),
-            CrawlerResultFields.RELEASE: FieldConfig(
-                site_prority=[
-                    Website.JAVBUS,
-                    Website.JAVCODEWIKI,
-                    Website.DMM,
-                    Website.AVWHO,
-                    Website.OFFICIAL,
-                    Website.JAVDB,
-                    Website.THEPORNDB,
-                    Website.JAVDATABASE,
-                ]
-            ),
-            CrawlerResultFields.RUNTIME: FieldConfig(
-                site_prority=[
-                    Website.JAVBUS,
-                    Website.JAVCODEWIKI,
-                    Website.DMM,
-                    Website.AVWHO,
-                    Website.OFFICIAL,
-                    Website.JAVDB,
-                    Website.THEPORNDB,
-                    Website.JAVDATABASE,
-                ]
-            ),
-            CrawlerResultFields.SCORE: FieldConfig(
-                site_prority=[Website.JAVBUS, Website.DMM, Website.JAVDB, Website.THEPORNDB]
-            ),
-            CrawlerResultFields.WANTED: FieldConfig(site_prority=[Website.JAVBUS, Website.DMM, Website.JAVDB]),
+            key: FieldConfig(site_prority=sites, language=DEFAULT_FIELD_LANGUAGES.get(key, Language.UNDEFINED))
+            for key, sites in DEFAULT_FIELD_SITES.items()
         },
         title="字段配置",
     )
@@ -840,15 +656,7 @@ class Config(BaseModel):
         """
         changes: list[str] = []
         disabled_sites = set(DISABLED_CRAWLER_REASONS)
-        site_list_fields = (
-            "website_youma",
-            "website_wuma",
-            "website_suren",
-            "website_fc2",
-            "website_oumei",
-            "website_guochan",
-        )
-        for field_name in site_list_fields:
+        for field_name in DEFAULT_SITE_GROUPS:
             if field_name not in d:
                 continue
             sites = Config.parse_sites(d[field_name])
@@ -904,7 +712,9 @@ class Config(BaseModel):
                     changes.append(f"Updated the default URL for {site.value}")
 
         # 处理旧版字段设置
-        if "field_configs" not in d:
+        if "field_configs" not in d and (
+            "whole_fields" in d or "none_fields" in d or any(k.endswith("_website") for k in d)
+        ):
             Config._convert_field_configs(d)
 
         field_configs = d.get("field_configs", {})
@@ -923,42 +733,55 @@ class Config(BaseModel):
     @staticmethod
     def _upgrade_default_sources(data: dict, fields: dict, changes: list[str]) -> None:
         """只升级旧版默认站点组及仍使用旧顺序的字段，保留自定义来源和语言。"""
-        if not fields or "website_youma" not in data:
-            return
-        sites = set(Config.parse_sites(data["website_youma"]))
-        additions = {Website.JAVCODEWIKI, Website.AVWHO, Website.VOICEAVI, Website.JAVDATABASE} - sites
-        if not additions:
-            return
-        defaults = Config()
-        if sites != defaults.website_youma - additions:
-            return
         priorities = {
             key: value.site_prority if isinstance(value, FieldConfig) else value.get("site_prority", [])
             for key, value in fields.items()
             if isinstance(value, FieldConfig | dict)
         }
-        if any(additions.intersection(priority) for priority in priorities.values()):
-            return
-        old = [Website.JAVBUS, Website.OFFICIAL, Website.DMM, Website.JAVDB, Website.THEPORNDB]
-        previous_priorities = {
-            CrawlerResultFields.ALL_ACTORS: [Website.JAVBUS, Website.JAVDB, Website.THEPORNDB],
-            CrawlerResultFields.THUMB: [Website.JAVBUS, Website.DMM, Website.THEPORNDB, Website.JAVDB],
-            CrawlerResultFields.POSTER: [Website.JAVBUS, Website.DMM, Website.THEPORNDB, Website.JAVDB],
-        }
-        for key, default in defaults.field_configs.items():
-            if not additions.intersection(default.site_prority):
+        # 部分旧版本尚未加入以下来源。如果字段仍引用它们，说明用户主动关闭了站点。
+        additions = {Website.JAVCODEWIKI, Website.AVWHO, Website.VOICEAVI, Website.JAVDATABASE}
+        missing: set[Website] = set()
+        for name, default in DEFAULT_SITE_GROUPS.items():
+            if name not in data:
                 continue
-            previous = previous_priorities.get(key, old)
-            recent = [site for site in default.site_prority if site not in additions]
-            legacy = additions.intersection({Website.JAVCODEWIKI, Website.AVWHO})
-            if priorities.get(key) != recent and not (legacy and priorities.get(key) == previous):
+            current = set(Config.parse_sites(data[name]))
+            if current == default:
+                continue
+            previous = set(PREVIOUS_SITE_GROUPS[name])
+            if name == "website_youma":
+                absent = additions - current
+                if any(absent.intersection(order) for order in priorities.values()):
+                    continue
+                if current not in (previous.difference(absent), default - absent):
+                    continue
+                missing = absent
+            elif current != previous:
+                continue
+            data[name] = sorted(default)
+            changes.append(f"已更新默认网站组 {name}")
+
+        legacy = {
+            CrawlerResultFields.ALL_ACTORS: ["javbus", "javdb", "theporndb"],
+            CrawlerResultFields.THUMB: ["javbus", "dmm", "theporndb", "javdb"],
+            CrawlerResultFields.POSTER: ["javbus", "dmm", "theporndb", "javdb"],
+        }
+        for key, default_order in DEFAULT_FIELD_SITES.items():
+            order = priorities.get(key)
+            if not order or order == default_order:
+                continue
+            previous_order = [site for site in PREVIOUS_FIELD_SITES[key] if site not in missing]
+            matches = order == previous_order
+            if missing.intersection(default_order):
+                matches |= order == [site for site in default_order if site not in missing]
+                if missing.intersection({Website.JAVCODEWIKI, Website.AVWHO}):
+                    matches |= order == legacy.get(key, ["javbus", "official", "dmm", "javdb", "theporndb"])
+            if not matches:
                 continue
             if isinstance(fields[key], FieldConfig):
-                fields[key].site_prority = default.site_prority
+                fields[key].site_prority = default_order.copy()
             else:
-                fields[key]["site_prority"] = default.site_prority
-        data["website_youma"] = sorted(defaults.website_youma)
-        changes.append("已更新默认有码来源，加入 " + "、".join(sorted(additions)))
+                fields[key]["site_prority"] = default_order.copy()
+            changes.append(f"已更新 {key} 的默认字段来源")
 
     @staticmethod
     def _convert_field_configs(d):

@@ -71,7 +71,7 @@ def test_default_source_migration_preserves_custom_fields():
     fields["release"]["site_prority"] = ["javdb"]
     assert Config.update(data)
     assert Website.JAVCODEWIKI in data["website_youma"]
-    assert fields["actors"]["site_prority"][:3] == ["javdb", "javcodewiki", "javbus"]
+    assert fields["actors"]["site_prority"][:3] == ["javcodewiki", "javbus", "avwho"]
     assert fields["actors"]["language"] == "zh_cn"
     assert fields["release"]["site_prority"] == ["javdb"]
     assert not Config.update(data)

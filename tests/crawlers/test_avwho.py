@@ -117,5 +117,5 @@ def test_upgrade_both_defaults_without_overwriting_custom_sources():
     assert config.get_field_config(Fields.TITLE).site_prority[:2] == ["javbus", "avwho"]
     assert config.get_field_config(Fields.THUMB).site_prority[:2] == ["javbus", "avwho"]
     assert config.get_field_config(Fields.OUTLINE).site_prority == ["official", "javbus"]
-    assert config.get_field_config(Fields.ACTORS).site_prority[:2] == ["javdb", "javcodewiki"]
+    assert config.get_field_config(Fields.ACTORS).site_prority[:2] == ["javcodewiki", "javbus"]
     assert not Config.update(data)

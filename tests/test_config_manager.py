@@ -22,4 +22,4 @@ def test_config_migrations_do_not_block_switching(tmp_path: Path, monkeypatch):
     assert errors == []
     assert config_manager.file == "legacy.json"
     assert config_manager.last_migrations
-    assert config_manager.config.website_youma == {Website.JAVBUS}
+    assert config_manager.config.website_youma == {Website.JAVBUS, Website.XCITY}

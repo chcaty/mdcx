@@ -21,14 +21,14 @@ def test_broken_crawlers_are_not_enabled_by_default():
     config = Config()
 
     assert Website.CABLEAV not in config.website_youma
-    assert Website.XCITY not in config.website_youma
+    assert Website.XCITY in config.website_youma
     assert Website.AVSOX not in config.website_youma
     assert Website.AVSOX not in config.website_wuma
     assert Website.AVSOX not in config.website_fc2
 
 
 def test_broken_crawler_reasons_are_recorded():
-    assert set(DISABLED_CRAWLER_REASONS) == {Website.AVSOX, Website.CABLEAV, Website.XCITY}
+    assert set(DISABLED_CRAWLER_REASONS) == {Website.AVSOX, Website.CABLEAV}
     assert all(DISABLED_CRAWLER_REASONS.values())
 
 
@@ -45,7 +45,7 @@ def test_javboss_style_defaults_prefer_javbus():
         assert config.get_field_config(field).site_prority[0] == Website.JAVBUS
 
     for field in (CrawlerResultFields.ACTORS, CrawlerResultFields.ALL_ACTORS):
-        assert config.get_field_config(field).site_prority[:3] == [Website.JAVDB, Website.JAVCODEWIKI, Website.JAVBUS]
+        assert config.get_field_config(field).site_prority[:3] == [Website.JAVCODEWIKI, Website.JAVBUS, Website.AVWHO]
 
 
 def test_broken_crawlers_are_not_in_legacy_defaults():
@@ -109,13 +109,13 @@ def test_existing_config_migrates_disabled_sites_and_old_domains():
     config = Config.model_validate(data)
 
     assert changes
-    assert config.website_youma == {Website.OFFICIAL}
+    assert config.website_youma == {Website.OFFICIAL, Website.XCITY}
     assert config.website_wuma == {Website.JAVDB}
     assert config.website_fc2 == {Website.FC2}
-    assert config.website_single == Website.AIRAV_CC
+    assert config.website_single == Website.XCITY
     assert config.get_site_url(Website.IQQTV) == "https://iqqk4.quest"
     assert config.get_site_url(Website.JAVDAY) == "https://javday.app"
-    assert config.field_configs[CrawlerResultFields.TITLE].site_prority == [Website.OFFICIAL]
+    assert config.field_configs[CrawlerResultFields.TITLE].site_prority == [Website.XCITY, Website.OFFICIAL]
 
 
 def test_legacy_field_conversion_uses_domestic_sites():
