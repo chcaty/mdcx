@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from .enums import FileMode
-from .types import ScrapeResult
 
 
 class FileDoneDict(TypedDict):
@@ -62,10 +61,6 @@ class _Flags:
     theme_videos_deal_set: set[Path] = field(default_factory=set)
     # 当前文件nfo已处理的标识（如已存在，视为剧照已处理过）
     nfo_deal_set: set[Path] = field(default_factory=set)
-    # 去获取json的番号列表
-    json_get_set: set[str] = field(default_factory=set)
-    # 获取成功的json
-    json_data_dic: dict[str, ScrapeResult] = field(default_factory=dict)
     img_path: str = ""
     # 失败文件及其错误原因
     failed_list: list[tuple[Path, str]] = field(default_factory=list)
@@ -103,8 +98,6 @@ class _Flags:
         self.trailer_deal_set = set()
         self.theme_videos_deal_set = set()
         self.nfo_deal_set = set()
-        self.json_get_set = set()
-        self.json_data_dic = {}
         self.img_path = ""
 
 

@@ -3,6 +3,7 @@ import time
 import traceback
 from pathlib import Path
 from typing import TYPE_CHECKING
+from weakref import WeakValueDictionary
 
 import aiofiles.os
 from PyQt5.QtWidgets import QMessageBox
@@ -29,12 +30,11 @@ from ..crawler import CrawlerProvider
 from ..models.enums import FileMode
 from ..models.flags import FileDoneDict, Flags
 from ..models.log_buffer import LogBuffer
-from ..models.types import CrawlersResult, FileInfo, OtherInfo, ScrapeResult, ShowData
+from ..models.types import CrawlersResult, FileInfo, OtherInfo, ShowData
 from ..signals import signal
 from ..tools.emby_actor_image import update_emby_actor_photo
 from ..tools.emby_actor_info import creat_kodi_actors
 from ..utils import executor, get_current_time, get_real_time, get_used_time, split_path
-from ..utils.dataclass import update
 from ..utils.file import copy_file_async, move_file_async
 from ..utils.path import is_descendant
 from .actor_thumbs import ActorThumbs
@@ -72,11 +72,13 @@ class Scraper:
         self.crawler_provider = crawler_provider
         self.file_scraper = FileScraper(manager.config, crawler_provider)
         self.actor_thumbs = ActorThumbs()
+        self._file_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
     async def run(self, file_mode: FileMode, movie_list: list[Path] | None) -> None:
         try:
             await self._run(file_mode, movie_list)
         finally:
+            self.file_scraper.clear_cache()
             await self.crawler_provider.close()
 
     async def _run(self, file_mode: FileMode, movie_list: list[Path] | None) -> None:
@@ -297,11 +299,11 @@ class Scraper:
         json_data = None
         other = None
         try:
-            json_data, other = await self._process_one_file(file_info, file_mode)
-            if json_data and other:
-                if manager.config.main_mode == 4:
-                    number = json_data.number  # 读取模式且存在nfo时，可能会导致movie_number改变，需要更新
-                Flags.json_data_dic.update({number: ScrapeResult(file_info, json_data, other)})
+            # 同番号的分集可能共用图片和输出目录。串行写入，失败或取消时自动释放。
+            async with self._file_locks.setdefault(number, asyncio.Lock()):
+                json_data, other = await self._process_one_file(file_info, file_mode)
+            if json_data and other and manager.config.main_mode == 4:
+                number = json_data.number
         except Exception as e:
             self._check_stop(show_name)
             signal.show_traceback_log(traceback.format_exc())
@@ -510,63 +512,8 @@ class Scraper:
                 # 启用"允许(使用本地 nfo)更新 nfo 文件"时
                 update_nfo = True
 
-        # 刮削json_data
-        # 获取已刮削的json_data
-        if "." in movie_number or file_info.mosaic in ["国产"]:
-            pass
-        elif movie_number not in Flags.json_get_set:
-            # 第一次遇到该番号，刮削
-            Flags.json_get_set.add(movie_number)
-        elif not Flags.json_data_dic.get(movie_number):
-            # 已经获取过该番号的json_data（如同一番号的其他集），但已刮削字典中找不到，说明第一次遇到它的线程还没刮削完，等它结束。
-            # todo 修改此处实现, 不要对分集启动多个刮削任务
-            while not Flags.json_data_dic.get(movie_number):
-                await asyncio.sleep(1)
-
-        pre_data = Flags.json_data_dic.get(movie_number)
-        # 已存在该番号数据时直接使用该数据
-        if pre_data and "." not in movie_number and file_info.mosaic not in ["国产"]:
-            pre_res = pre_data.data
-            res = update(pre_res, file_info)
-
-            tags = pre_res.tag.split(",")
-            tags = [
-                tag
-                for tag in tags
-                if tag
-                not in (  # 移除与具体文件相关的 tag; 分辨率相关 tag 在 add_definition_tag 中会移除; codec tag 无法穷举, 移除常见类型
-                    # todo 所有文件相关的 tag 推迟到 write_nfo 时从 file_info 生成, json_data_dic 只存储通用的 tag
-                    "中文字幕",
-                    "无码流出",
-                    "無碼流出",
-                    "无码破解",
-                    "無碼破解",
-                    "无码",
-                    "無碼",
-                    "有码",
-                    "有碼",
-                    "国产",
-                    "國產",
-                    "里番",
-                    "裏番",
-                    "动漫",
-                    "動漫",
-                    "H264",
-                    "HEVC",
-                    "MPEG4",
-                    "VP8",
-                    "VP9",
-                )
-            ]
-            tags.append(file_info.mosaic)
-            if file_info.has_sub:
-                tags.append("中文字幕")
-            res.tag = ",".join(tags)
-
-        elif not is_nfo_existed:
-            # ========================= call crawlers =========================
-            # res = await crawl(file_info.crawl_task(), file_mode)
-
+        # 本地 NFO 按文件读取，网络元数据由 FileScraper 在批次内复用。
+        if not is_nfo_existed:
             res = await self.file_scraper.run(file_info.crawl_task(), file_mode)
             if res is None:
                 return None, None
@@ -582,9 +529,8 @@ class Scraper:
         # 显示json_data结果或日志
         show_result(res, start_time)
 
-        # 映射或翻译
-        # 当不存在已刮削数据，或者读取模式允许更新nfo时才进行映射翻译
-        if not pre_data and update_nfo:
+        # 缓存不含文件相关的字段，按本文件的字幕和标记独立处理。
+        if update_nfo:
             deal_some_field(res)  # 处理字段
             replace_special_word(res)  # 替换特殊字符
             await translate_title_outline(res, file_info.cd_part, movie_number)  # 翻译json_data（标题/介绍）

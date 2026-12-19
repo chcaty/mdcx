@@ -1,5 +1,6 @@
 import asyncio
 from collections import Counter
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -10,6 +11,7 @@ from mdcx.core import file_crawler
 from mdcx.core.file_crawler import FileScraper
 from mdcx.gen.field_enums import CrawlerResultFields as Field
 from mdcx.models.enums import FileMode
+from mdcx.models.log_buffer import LogBuffer
 from mdcx.models.types import CrawlerDebugInfo, CrawlerResponse, CrawlerResult, CrawlTask
 
 
@@ -140,3 +142,115 @@ async def test_cancel_drains_shared_requests_and_does_not_launch_fallback():
     with pytest.raises(asyncio.CancelledError):
         await job
     assert finished.is_set() and calls == [Website.JAVBUS]
+
+
+@pytest.mark.asyncio
+async def test_same_number_shares_fetch_but_not_per_file_mutations():
+    calls = []
+
+    async def run(site, request):
+        calls.append(request.number)
+        await asyncio.sleep(0)
+        return response(title="Title", actors=["A"], tags=["Common"], actor_thumbs={"A": "url"})
+
+    scraper = make_scraper(run, title=[Website.JAVBUS], actors=[Website.JAVBUS], tags=[Website.JAVBUS])
+    one, two = task(), task()
+    one.file_path = Path("OAE-320-CD1.mp4")
+    two.file_path = Path("OAE-320-CD2.mp4")
+    two.leak = "无码流出"
+    first, second = await asyncio.gather(scraper.run(one, FileMode.Default), scraper.run(two, FileMode.Default))
+    assert calls == ["OAE-320"]
+    assert first.mosaic == "有码" and second.mosaic == "无码流出"
+    first.actors.append("B")
+    first.tags.append("4K")
+    second.actor_thumbs.clear()
+    second.field_sources.clear()
+    third = await scraper.run(one, FileMode.Default)
+    assert third.actors == second.actors == ["A"]
+    assert third.tags == second.tags == ["Common"]
+    assert third.actor_thumbs == {"A": "url"} and third.field_sources[Field.TITLE] == "javbus"
+    assert "缓存" in third.site_log and calls == ["OAE-320"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["empty", "partial", "cancel"])
+async def test_failed_or_cancelled_leader_never_strands_same_number(monkeypatch, failure):
+    monkeypatch.setattr(file_crawler, "_SITE_INTERVAL", 0.001)
+    calls = 0
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def run(site, request):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            started.set()
+            await release.wait()
+            if failure == "empty":
+                raise TimeoutError
+            return response(actors=["A"])
+        return response(title="Retry")
+
+    async def scrape():
+        try:
+            return await scraper.run(task(), FileMode.Default)
+        finally:
+            LogBuffer.clear_task()
+
+    scraper = make_scraper(run, title=[Website.JAVBUS], actors=[Website.JAVBUS])
+    async with asyncio.timeout(2), asyncio.TaskGroup() as group:
+        leader = group.create_task(scrape())
+        await started.wait()
+        follower = group.create_task(scrape())
+        await asyncio.sleep(0)
+        if failure == "cancel":
+            leader.cancel()
+        else:
+            release.set()
+    assert calls == 2 and follower.result().title == "Retry"
+    assert not scraper._locks
+
+
+@pytest.mark.asyncio
+async def test_cache_bypasses_manual_and_file_dependent_requests(monkeypatch):
+    monkeypatch.setattr(file_crawler, "_SITE_INTERVAL", 0.001)
+    calls = Counter()
+
+    async def run(site, request):
+        calls[site] += 1
+        return response(title=str(request.file_path))
+
+    scraper = make_scraper(run, title=[Website.JAVBUS, Website.HSCANGKU])
+    for n in ["OAE-320", "IDG5401"]:
+        item = task(n)
+        item.file_path = Path("one.mp4")
+        assert (await scraper.run(item, FileMode.Default)).title == "one.mp4"
+        item.file_path = Path("two.mp4")
+        if n == "IDG5401":
+            assert (await scraper.run(item, FileMode.Default)).title == "two.mp4"
+        else:
+            assert (await scraper.run(item, FileMode.Again)).title == "two.mp4"
+            item.appoint_url = "https://example.test/detail"
+            assert (await scraper.run(item, FileMode.Default)).title == "two.mp4"
+    assert calls == {Website.JAVBUS: 3, Website.HSCANGKU: 2}
+
+
+@pytest.mark.asyncio
+async def test_cache_respects_priority_changes_capacity_and_batch_reset(monkeypatch):
+    monkeypatch.setattr(file_crawler, "_CACHE_SIZE", 1)
+    monkeypatch.setattr(file_crawler, "_SITE_INTERVAL", 0.001)
+    calls = []
+
+    async def run(site, request):
+        calls.append(site)
+        return response(title=site.value)
+
+    scraper = make_scraper(run, title=[Website.JAVBUS, Website.AVWHO])
+    assert (await scraper.run(task(), FileMode.Default)).title == "javbus"
+    scraper.config.get_field_config(Field.TITLE).site_prority.reverse()
+    assert (await scraper.run(task(), FileMode.Default)).title == "avwho"
+    await scraper.run(task("T38-069"), FileMode.Default)
+    await scraper.run(task(), FileMode.Default)
+    scraper.clear_cache()
+    await scraper.run(task(), FileMode.Default)
+    assert calls == [Website.JAVBUS] + [Website.AVWHO] * 4

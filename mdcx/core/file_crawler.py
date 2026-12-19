@@ -1,10 +1,12 @@
 import asyncio
 import os
 import re
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
+from copy import deepcopy
 from dataclasses import replace
 from itertools import chain
 from typing import TYPE_CHECKING
+from weakref import WeakValueDictionary
 
 from aiolimiter import AsyncLimiter
 from patchright.async_api import Error as PatchrightError
@@ -31,6 +33,18 @@ type Attempts = list[tuple[SourceKey, CrawlerResponse]]
 _MAX_SITES_PER_MOVIE = 4
 _MAX_MOVIES_PER_SITE = 3
 _SITE_INTERVAL = 0.25
+_CACHE_SIZE = 256
+# 这些来源会使用文件名、路径或文件哈希，单凭番号无法确定对应作品。
+_FILE_DEPENDENT = {
+    Website.CABLEAV,
+    Website.CNMDB,
+    Website.HDOUBAN,
+    Website.HSCANGKU,
+    Website.JAVDAY,
+    Website.MADOUQU,
+    Website.MDTV,
+    Website.THEPORNDB,
+}
 
 MULTI_LANGUAGE_WEBSITES = [  # 支持多语言, language 参数有意义
     Website.AIRAV_CC,
@@ -128,6 +142,11 @@ class FileScraper:
         self.crawler_provider = crawler_provider
         self._slots = defaultdict(lambda: asyncio.Semaphore(_MAX_MOVIES_PER_SITE))
         self._rates = defaultdict(lambda: AsyncLimiter(1, _SITE_INTERVAL))
+        self._cache: OrderedDict[tuple, CrawlersResult] = OrderedDict()
+        self._locks: WeakValueDictionary[tuple, asyncio.Lock] = WeakValueDictionary()
+
+    def clear_cache(self):
+        self._cache.clear()
 
     async def _call_crawler(
         self, task_input: CrawlerInput, website: Website, timeout: float | None = 30
@@ -365,96 +384,94 @@ class FileScraper:
 
         return res
 
-    async def _crawl(self, task_input: CrawlTask, website: Website | None) -> CrawlersResult | None:  # 从JSON返回元数据
-        appoint_number = task_input.appoint_number
-        destroyed = task_input.destroyed
-        file_number = task_input.number
-        file_path = task_input.file_path
-        file_path_str = str(file_path).lower() if file_path else ""
-        leak = task_input.leak
-        mosaic = task_input.mosaic
-        short_number = task_input.short_number
-        wuma = task_input.wuma
-        youma = task_input.youma
+    def _route(self, task: CrawlTask) -> Website | set[Website]:
+        """只对本次请求的副本规范化番号与分类，保留原文件信息。"""
+        number = task.number
+        path = str(task.file_path or "").lower()
+        if (
+            task.mosaic in ("国产", "國產")
+            or (re.search(r"([^A-Z]|^)MD[A-Z-]*\d{4,}", number) and "MDVR" not in number)
+            or re.search(r"MKY-[A-Z]+-\d{3,}", number)
+            or re.fullmatch(r"IDG[-_ ]?\d{3,}", number, re.I)
+        ):
+            task.mosaic = "国产"
+            return self.config.website_guochan
+        if number.upper().startswith("KIN8"):
+            return Website.KIN8
+        if number.upper().startswith("DLID"):
+            return Website.GETCHU
+        if "getchu" in path or "里番" in path or "裏番" in path:
+            return Website.GETCHU_DMM
+        if "mywife" in path:
+            return Website.MYWIFE
+        if "FC2" in number.upper():
+            if not re.search(r"\d{5,}", number):
+                raise ValueError(f"未识别的 FC2 番号: {number}")
+            return self.config.website_fc2
+        if re.search(r"[^.]+\.\d{2}\.\d{2}\.\d{2}", number) or ("欧美" in path and "东欧美" not in path):
+            return self.config.website_oumei
+        if task.mosaic in ("无码", "無碼"):
+            return self.config.website_wuma
+        if task.short_number or "SIRO" in number.upper():
+            return self.config.website_suren
+        if match := re.fullmatch(r"([a-zA-Z]{2,})00(\d{3,})", number):
+            if Website.DMM in self.config.website_youma:
+                return {Website.DMM}
+            task.number = f"{match[1].upper()}-{match[2]}"
+        return self.config.website_youma
 
-        # ================================================网站规则添加开始================================================
+    async def _metadata(
+        self, task: CrawlTask, source: Website | set[Website], *, use_cache: bool
+    ) -> CrawlersResult | None:
+        async def fetch():
+            if isinstance(source, Website):
+                return await self._call_specific_crawler(task, source)
+            return await self._call_crawlers(task, source)
 
-        if website is None:  # 从全部网站刮削
-            # =======================================================================先判断是不是国产，避免浪费时间
-            if (
-                mosaic == "国产"
-                or mosaic == "國產"
-                or (re.search(r"([^A-Z]|^)MD[A-Z-]*\d{4,}", file_number) and "MDVR" not in file_number)
-                or re.search(r"MKY-[A-Z]+-\d{3,}", file_number)
-                or re.fullmatch(r"IDG[-_ ]?\d{3,}", file_number, re.I)
-            ):
-                mosaic = task_input.mosaic = "国产"
-                res = await self._call_crawlers(task_input, self.config.website_guochan)
+        sites = {source} if isinstance(source, Website) else source
+        if (
+            not use_cache
+            or not task.number
+            or task.appoint_url
+            or task.appoint_number
+            or task.mosaic == "国产"
+            or "." in task.number
+            or sites.intersection(_FILE_DEPENDENT)
+        ):
+            return await fetch()
 
-            # =======================================================================kin8
-            elif file_number.upper().startswith("KIN8"):
-                website = Website.KIN8
-                res = await self._call_specific_crawler(task_input, website)
+        # 缓存仅在当前批次内有效。语言、优先级、分类或专用路径分流不同，不能复用。
+        order = tuple(
+            (field, cfg.language, tuple(cfg.site_prority)) for field, cfg in self.config.field_configs.items()
+        )
+        route = source if isinstance(source, Website) else frozenset(source)
+        key = (task.number, task.short_number, task.mosaic, route, order)
+        async with self._locks.setdefault(key, asyncio.Lock()):
+            if key in self._cache:
+                self._cache.move_to_end(key)
+                result = deepcopy(self._cache[key])
+                result.site_log = f"\n 🌐 [website] {task.number} 命中本批次元数据缓存"
+                return result
+            result = await fetch()
+            if result is not None and result.title:
+                # 后续每份文件会独立更新演员、字幕、清晰度、图片路径等可变字段。
+                self._cache[key] = deepcopy(result)
+                if len(self._cache) > _CACHE_SIZE:
+                    self._cache.popitem(last=False)
+            return result
 
-            # =======================================================================同人
-            elif file_number.upper().startswith("DLID"):
-                website = Website.GETCHU
-                res = await self._call_specific_crawler(task_input, website)
-
-            # =======================================================================里番
-            elif "getchu" in file_path_str or "里番" in file_path_str or "裏番" in file_path_str:
-                website = Website.GETCHU_DMM
-                res = await self._call_specific_crawler(task_input, website)
-
-            # =======================================================================Mywife No.1111
-            elif "mywife" in file_path_str:
-                website = Website.MYWIFE
-                res = await self._call_specific_crawler(task_input, website)
-
-            # =======================================================================FC2-111111
-            elif "FC2" in file_number.upper():
-                if not re.search(r"\d{5,}", file_number):
-                    raise ValueError(f"未识别的 FC2 番号: {file_number}")
-                res = await self._call_crawlers(task_input, self.config.website_fc2)
-
-            # =======================================================================sexart.15.06.14
-            elif re.search(r"[^.]+\.\d{2}\.\d{2}\.\d{2}", file_number) or (
-                "欧美" in file_path_str and "东欧美" not in file_path_str
-            ):
-                res = await self._call_crawlers(task_input, self.config.website_oumei)
-
-            # =======================================================================无码抓取:111111-111,n1111,HEYZO-1111,SMD-115
-            elif mosaic == "无码" or mosaic == "無碼":
-                res = await self._call_crawlers(task_input, self.config.website_wuma)
-
-            # =======================================================================259LUXU-1111
-            elif short_number or "SIRO" in file_number.upper():
-                res = await self._call_crawlers(task_input, self.config.website_suren)
-
-            # =======================================================================ssni00321
-            elif match := re.fullmatch(r"([a-zA-Z]{2,})00(\d{3,})", file_number):
-                if Website.DMM in self.config.website_youma:
-                    res = await self._call_crawlers(task_input, {Website.DMM})
-                else:
-                    normalized = f"{match[1].upper()}-{match[2]}"
-                    res = await self._call_crawlers(replace(task_input, number=normalized), self.config.website_youma)
-
-            # =======================================================================剩下的（含匹配不了）的按有码来刮削
-            else:
-                res = await self._call_crawlers(task_input, self.config.website_youma)
-        else:
-            res = await self._call_specific_crawler(task_input, website)
-
-        # ================================================网站请求结束================================================
-        # ======================================超时或未找到返回
-
+    async def _crawl(self, task_input: CrawlTask, website: Website | None, *, use_cache: bool) -> CrawlersResult | None:
+        request = replace(task_input)
+        source = website if website is not None else self._route(request)
+        res = await self._metadata(request, source, use_cache=use_cache)
         if res is None:
             return None
 
-        number = file_number  # res.number 实际上并未设置, 此处取 file_number
-        if appoint_number:
-            number = appoint_number
-        res.number = number  # 此处设置
+        number = task_input.appoint_number or task_input.number
+        res.number = number
+        mosaic = request.mosaic
+        leak, destroyed = task_input.leak, task_input.destroyed
+        wuma, youma = task_input.wuma, task_input.youma
 
         # 马赛克
         if leak:
@@ -507,7 +524,7 @@ class FileScraper:
         site = self._get_site(task_input, file_mode)
         if site is not None:
             site = Website(site)
-        res = await self._crawl(task_input, site)
+        res = await self._crawl(task_input, site, use_cache=file_mode == FileMode.Default and site is None)
         if res is None:
             return None
         return _deal_res(res)
